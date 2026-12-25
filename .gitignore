@@ -1,0 +1,13 @@
+# your own trains, tracks and drives
+program*.txt
+track.txt
+auto.txt
+trains.txt
+settings.json
+setups/
+# written while it runs
+status.txt
+status.json
+commands
+__pycache__/
+.DS_Store

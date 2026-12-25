@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trains</title>
+<link rel="stylesheet" href="style.css">
+
+<header>
+    <div class="tabs" role="tablist" aria-label="Train to edit">
+      <button role="tab" id="tab0"><i></i><span><b>Train 1 <small class="battery" hidden></small></b><span></span></span></button>
+      <button role="tab" id="tab1"><i></i><span><b>Train 2 <small class="battery" hidden></small></b><span></span></span></button>
+    </div>
+  <div class="how">
+    <div class="pick" role="group" aria-label="How it drives"><button id="ownway" data-ic="steps" data-tip="You build a drive from timed steps. The camera is not used.">Manual</button><button id="autoway" data-ic="camera" data-tip="The camera watches points on the track, and each point tells the train what to do.">Automatic</button></div>
+    <label class="cruising" data-tip="How fast the train drives until the first point that changes its speed.">First speed <span class="pick"><button id="slower" aria-label="Slower">−</button><input id="cruise" type="number" min="25" max="100" step="5" aria-label="Speed until the first point that changes it"><button id="faster" aria-label="Faster">+</button></span></label>
+  </div>
+  <button id="camswitch" data-tip="The camera only works as a sensor. No picture is saved or sent."><i></i><span></span></button>
+      <div id="lamp" class="field" data-tip="Changes the light of this train right away."><span data-ic="light">Light now</span><div class="pick" role="group" aria-label="Light now"></div></div>
+      <div class="viewrow"><div class="pick views" role="group" aria-label="View"><button data-view="program" data-ic="steps" data-tip="Steps on a timeline: speed, stops, light and sounds.">Program</button><button data-view="loop" data-ic="loop" data-tip="Places on the loop: STOP houses, road crossings and sound signs.">Loop</button></div>
+        <button id="xmas" aria-label="Christmas" data-tip="Snow, lights and Christmas music."><svg width="30" height="34" viewBox="-15 -31 30 34"><path d="M-3-4h6v6h-6z" fill="#7a5230"/><path d="M0-27 8-17H4l6 7H6l6 7h-24l6-7h-4l6-7h-4z" fill="#2e8b4a"/><path d="m0-31 1.6 3.4 3.6.4-2.7 2.4.8 3.6L0-23l-3.3 1.8.8-3.6-2.7-2.4 3.6-.4z" fill="#ffc629" stroke="#14303d" stroke-width=".7"/><circle cx="-3" cy="-13" r="1.6" fill="var(--red)"/><circle cx="4" cy="-7" r="1.6" fill="var(--red)"/><circle cx="-5" cy="-6" r="1.6" fill="#ffc629"/></svg></button><button id="cog" data-ic="gear" popovertarget="menu" aria-label="Menu" data-tip="Your setups, the guide, the settings and about this app."></button></div>
+      <div class="dials"><div id="lapnow" hidden><b>1</b>lap</div><div id="speed"><b>0</b>speed</div></div>
+</header>
+<section id="pilot" aria-label="What the trains do now">
+  <div class="told"><p id="told" role="status"></p><button id="next" hidden></button></div>
+  <p id="counted"></p>
+  <button id="pace" data-tip="How fast it goes on your track, and how fast a real train would be at 38 times the size. Click for the length of your track." hidden></button>
+  <ol id="reallaps" aria-label="Laps as you tapped them"></ol>
+</section>
+<div class="scene">
+  <svg id="heaven" aria-hidden="true"></svg>
+  <svg id="hills" class="drives" aria-hidden="true"></svg>
+  <div class="stage places"><svg id="loop" aria-hidden="true"></svg><div id="card"></div>
+    <div id="toys"><p id="tell0"></p><p id="tell1"></p><div role="group" aria-label="Sounds to play now">
+      <button class="brick" style="--brick:var(--red)" data-toy="sound whistle" data-emo="🚂">Whistle</button><button class="brick" style="--brick:var(--blue)" data-toy="sound horn" data-emo="📯">Horn</button><button class="brick light" style="--brick:#ffc629" data-toy="sound bell" data-emo="🔔">Bell</button>
+      <button class="brick" style="--brick:var(--purple)" data-toy="sound cheer" data-emo="🎉">Hooray!</button><button class="brick xmas-only" style="--brick:var(--red)" data-toy="santa" data-emo="🎅">Ho ho ho!</button><button class="brick light xmas-only" style="--brick:#f0b429" data-toy="sound sleigh bells" data-emo="🛷">Sleigh bells</button><button class="brick light xmas-only" style="--brick:#fff" id="tune" data-emo="🎵">Music</button></div></div></div>
+</div>
+<main class="desk">
+  <div class="build"><div>
+    <div class="notes"><div><p id="sum"></p><button class="q" id="how" aria-label="Explain" data-tip="">?</button><p id="hint"></p><p id="lapinfo"></p></div><button id="undo" data-ic="undo" data-tip="Takes back the last change." disabled>Undo</button></div>
+    <div class="repeat places" data-tip="One loop for both trains, a loop for each, or two loops that cross."><span>Tracks</span><div class="pick" id="layout" role="group" aria-label="Tracks"><button data-layout="1">One loop</button><button data-layout="2">Two loops</button><button data-layout="crossed">Two loops that cross</button></div></div>
+    <ol class="steps places" id="places"></ol>
+    <div class="add places" role="group" aria-label="Add to the loop">
+      <button data-place="station" data-ic="house" data-tip="The train slows down, stops here, waits and drives on by itself.">+ STOP house</button>
+      <button data-place="crossing" data-ic="crossing" data-tip="The train slows down here, plays a sound and speeds up again.">+ Road crossing</button>
+      <button data-place="signal" data-ic="sound" data-tip="Plays a sound when the train passes.">+ Sound sign</button>
+    </div>
+    <ol class="steps drives" id="steps"></ol>
+    <div class="add drives" role="group" aria-label="Add a step">
+      <button data-add="run" data-ic="drive" data-tip="Drives at one speed for a while.">+ Drive</button>
+      <button data-add="stop" data-ic="stop" data-tip="Slows down and stands still for a while.">+ Stop</button>
+      <button data-add="back" data-ic="back" data-tip="Drives the other way.">+ Turn back</button>
+      <button data-add="up" data-ic="fast" data-tip="Uses the whole time of the step to get faster.">+ Speed up</button>
+      <button data-add="down" data-ic="slow" data-tip="Uses the whole time of the step to get slower.">+ Slow down</button>
+    </div>
+    </div><div>
+    <div class="repeat rounds">
+      <span>Play it</span>
+      <div class="pick" role="group" aria-label="Repeat">
+        <button id="times">1 time</button><button id="less" aria-label="Fewer times">−</button><button id="more" aria-label="More times">+</button><button id="forever">Until I stop it</button>
+      </div>
+    </div>
+    <div id="pacing" hidden>
+      <div class="repeat"><span>Steps start</span><div class="pick" role="group" aria-label="Steps start"><button id="byplace" data-tip="When your tap at the mark shows that the train is early or late, its steps and sounds shift with it.">At the same places</button><button id="bytime" data-tip="Steps and sounds go by the clock, even when the train is early or late.">After the same time</button></div></div>
+      <button id="fit"></button>
+    </div>
+    <details>
+      <summary data-tip="Follows the speed of the train. Keep this page open to hear it.">Sound while driving</summary>
+      <div class="chips" id="running" role="group" aria-label="Sound while driving"></div>
+      <p>When a drive reaches its end:</p>
+      <div class="chips" id="cheering" role="group" aria-label="Sound at the end of a drive"></div>
+    </details>
+    <details class="xmas-only">
+      <summary data-tip="A music box, played by this page. It gets quieter when a train stops at a house.">Christmas music</summary>
+      <div class="chips" id="songs" role="group" aria-label="Christmas music"></div>
+      <label class="volume">Volume <input id="volume" type="range" min="5" max="100" value="45"></label>
+    </details>
+    <details>
+      <summary>Keep the trains apart</summary>
+      <p id="apart"></p>
+      <div class="edit">
+        <fieldset class="field"><span>Train 2 starts ahead by, laps</span><div class="pick"><input id="start" type="number" min="0" max="0.95" step="0.05"></div></fieldset>
+        <fieldset class="field" data-tip="How close the trains may come before the one behind waits."><span>Smallest gap, laps</span><div class="pick"><input id="gap" type="number" min="0.1" max="0.45" step="0.05"></div></fieldset>
+        <button id="swap" data-ic="train" data-tip="For when train 1 and train 2 are mixed up.">Swap train 1 and 2</button>
+      </div>
+    </details>
+  </div></div>
+  <div class="timing">
+    <aside id="watch" aria-label="Stopwatch"><b id="watchtime">0.0</b><div class="pick"><button id="watchgo" data-tip="Measures your own presses. It does not start or stop a train.">Start</button><button id="watchnote" data-tip="Notes a time and keeps running. The space bar does the same.">Lap</button><button id="watchzero" data-tip="Removes all times.">Clear</button></div><p id="watchsum"></p></aside>
+    <section>
+      <h2 data-ic="clock">Stopwatch times<button class="q" aria-label="Explain" data-tip="Press Start when the train passes the mark, then Lap, or the space bar, each time it passes again. Stop ends the last one. Start and Stop alone time anything else, such as a break. Click a time to leave it out of the average.">?</button></h2>
+      <div class="chips" id="watchlist" role="group" aria-label="Times. Click one to leave it out."></div>
+      <div id="average" hidden>
+        <p class="big"><b id="mean"></b> <span id="spread"></span></p>
+        <div class="edit">
+          <fieldset class="field" data-tip="How fast the train drove during these laps."><span>Train speed</span><div class="pick"><input id="watchspeed" type="number" min="25" max="100" step="5" value="50" aria-label="Speed of the train during these laps"></div></fieldset>
+          <button id="uselap" data-tip="Every flag, house and crossing then goes by this time.">Use as lap time</button>
+          <button id="usestop"></button>
+        </div>
+        <p id="watchwarn" class="warn"></p>
+      </div>
+    </section>
+    <section>
+      <h2><span id="lapwho" data-ic="loop">Lap time</span><button class="q" aria-label="Explain" data-tip="Every flag, house and crossing goes by these times. Times at 3 different speeds work best.">?</button></h2>
+      <div class="edit"><fieldset class="field" data-tip="A heavy train is slower, so each load has its own lap times."><span>Load on the train</span><div class="pick" id="load"><button data-load="empty">Empty</button><button data-load="loaded">Loaded</button><button data-load="heavy">Heavy</button></div></fieldset></div>
+      <div id="timed"></div>
+      <p id="lapnote" role="status"></p>
+      <details>
+        <summary data-tip="The train drives at a set speed by itself, and you tap as it passes the mark. Warm it up for a few laps first.">Automatic lap test</summary>
+        <div class="edit"><button id="lap3" data-tip="One lap at each speed, one after the other." disabled>3 laps, at 30, 50 and 60</button><button id="lap1" data-tip="Adjusts all times after a change of wagons, load or batteries." disabled>Quick check, 1 lap at 50</button><button id="tap" hidden></button></div>
+        <div class="edit">
+          <fieldset class="field"><span>Another speed</span><div class="pick"><input id="lapspeed" type="number" min="25" max="100" step="5" value="50" aria-label="Speed for a new lap"></div></fieldset>
+          <button id="lap" disabled>Time one lap</button>
+          <button id="typelap" data-tip="If you already know how long a lap takes at this speed.">Type in the time</button>
+        </div>
+      </details>
+    </section>
+  </div>
+</main>
+<section id="auto" aria-label="Automatic">
+  <div class="look" id="look"><div class="frame" id="frame"><video id="eye" muted playsinline></video><svg id="yard" aria-label="Your track, with its points"></svg></div>
+    <div class="tools"><div class="pick"><button id="bend" data-ic="move" data-tip="Drag the picture to move the track. The dots bend it, the square with the arrow turns and sizes it. Your points move along.">Move the track</button></div><button id="trace" data-ic="drive" data-tip="The train drives two or three laps while the camera watches. Then the track is drawn where it went.">Find it by driving</button><button id="turn" data-ic="turn" data-tip="The arrows must point the way the train drives.">Turn the arrow round</button><div class="pick" id="kinds" role="group" aria-label="Shape"><button data-kind="oval">Oval</button><button data-kind="corner">Corner</button><button data-kind="eight">Eight</button></div><div id="autotoys" role="group" aria-label="Sounds to play now"></div></div></div>
+  <div class="side">
+    <div class="notes"><div><p id="autosum"></p><button class="q" aria-label="Explain" data-tip="Click the track to add a point, drag a point to move it. Hold Shift or Cmd while you drag and the track moves with it. Backspace removes a point. What a point sets lasts until the next point that changes it.">?</button></div><button id="autoundo" data-ic="undo" data-tip="Takes back the last change.">Undo</button></div>
+    <ol class="steps" id="points"></ol>
+    <div class="add" role="group" aria-label="Add a point"><button data-new="stop" data-ic="stop" data-tip="The train stops here, waits and drives on by itself.">+ Stop</button><button data-new="slow" data-ic="slow" data-tip="The train drives slower from here on.">+ Slow down</button><button data-new="fast" data-ic="fast" data-tip="The train drives faster from here on.">+ Speed up</button><button data-new="sound" data-ic="sound" data-tip="Plays a sound when the train passes.">+ Sound</button></div>
+    <section id="signalbox"><h2 data-ic="hand">Signals<button class="q" aria-label="Explain" data-tip="Places anywhere in the picture where your hand or a brick takes over. While something lies on a stop signal, trains brake and wait, and drive on by themselves when you take it away. A green signal lets them drive on without stopping.">?</button></h2>
+      <ol class="steps" id="signs"></ol>
+      <div class="add" role="group" aria-label="Add a signal"><button data-sign="stop" data-ic="hand" data-tip="Click its place in the picture. Put a hand or a brick there, and trains stop for as long as it is there.">+ Stop signal</button><button data-sign="go" data-ic="go" data-tip="Click its place in the picture. Put a brick there, and trains do not stop for as long as it is there.">+ Green signal</button></div></section>
+    <section><h2 data-ic="train">Trains<button class="q" aria-label="Explain" data-tip="Colours tell the camera which train it sees. One train needs none, two trains need different ones. On one track, a train never leaves a point while the other is just ahead.">?</button></h2><p id="trainnote"></p><div id="paints"></div>
+      <div class="edit"><fieldset class="field" id="drives"><span>Who drives</span><div class="pick"><button data-drives="1">Train 1</button><button data-drives="2">Train 2</button><button data-drives="both">Both</button></div></fieldset>
+        <fieldset class="field" data-tip="One for both: the trains share a track and wait for each other. Each its own: two separate tracks."><span>Tracks</span><div class="pick" id="own"><button data-own="">One for both</button><button data-own="yes">Each its own</button></div></fieldset></div></section>
+    <section><h2 data-ic="camera">Camera<button class="q" aria-label="Explain" data-tip="Works as a sensor at each point. No picture is saved or sent.">?</button></h2>
+      <div class="edit"><select id="whichcam" aria-label="Camera"></select></div>
+      <label class="range" data-tip="How big the area is that the camera watches at each point."><span>Size of all points</span><input type="range" id="size" min=".02" max=".12" step=".005"></label>
+      <label class="range" data-tip="Further right when the camera misses the train, further left when a shadow sets off a point. Each point can also have its own."><span>Sensitivity</span><input type="range" id="need" min=".05" max=".6" step=".01"></label></section>
+    <div id="autosounds"></div>
+  </div>
+</section>
+<footer>
+  <div class="desk">
+    <p id="note" role="status"></p>
+    <div class="controls"><div class="marks" id="marks" hidden><button data-tip="Tap just when the train passes the mark, and the app corrects where it thinks the train is.">Train 1 passes the mark</button><button data-tip="Tap just when the train passes the mark, and the app corrects where it thinks the train is.">Train 2 passes the mark</button></div><div class="drive"><button id="play" data-ic="play" data-tip="Starts the drive. While it drives, this starts it again with your changes." class="brick" disabled>Play</button><button id="stop" data-ic="halt" data-tip="Slows the trains down to a stop. Press it again to brake at once." class="brick">Stop</button></div></div>
+  </div>
+</footer>
+
+<div id="snow" aria-hidden="true" hidden></div>
+<dialog id="pieces" aria-labelledby="piecestitle"><form method="dialog"><h2 id="piecestitle" data-ic="loop">My track<button type="button" class="q" aria-label="Explain" data-tip="Count the pieces that the train drives over in one lap. A piece it passes twice in a lap counts twice. It is an estimate.">?</button></h2><button aria-label="Close">×</button></form>
+  <div class="pick" id="whichtrack" role="group" aria-label="Track"><button data-k="0">Track 1</button><button data-k="1">Track 2</button></div>
+  <ol id="piecelist"></ol>
+  <p id="tracklong" role="status"></p>
+  <div class="measured"><label for="long" data-tip="The pieces fill this in. If you measured the track, type your own number.">Length, cm</label><div class="pick"><input id="long" type="number" min="0" max="99999" step="1" placeholder="?"></div><button id="bypieces" hidden></button></div>
+  <table id="paces" data-tip="From your timed laps. The further a speed is from the ones you timed, the rougher the number. A real train is 38 times the size, as its rails are."></table>
+  <p id="pacenote"></p>
+</dialog>
+<dialog id="about" aria-labelledby="abouttitle"><form method="dialog"><h2 id="abouttitle" data-ic="smile">Hello, train conductor!</h2><button aria-label="Close">×</button></form>
+  <p>I am a lifelong brick fan with a big collection, and a kid at heart. More than building, I love the story: a few bricks, so many options, and I am back in my childhood. To this day it is the best toy in the world to me, most of all a box of unsorted bricks and an idea of my own.</p>
+  <p>And who does not love a great train? I was missing one that I can set, forget and watch as it goes round. And when the story needs me, I step in by hand: an accident on the track, a red brick at the station, passengers who take their time. Then the train drives on.</p>
+  <p><b>This app is free and open source, made for playing, for everyone.</b></p>
+  <details id="credits"><summary>Sounds and tools used here</summary><div></div></details></dialog>
+<div id="menu" popover role="dialog" aria-label="Menu">
+  <button id="howto" data-ic="drive" data-tip="A short guide with everything the app can do. It stays open while you try things out.">How to use this app</button>
+  <h2 data-ic="train">My setups<button class="q" aria-label="Explain" data-tip="A setup keeps everything that decides how your trains drive: both programs, the loop, the camera points and signals, and Manual or Automatic. Open it and it all comes back.">?</button></h2>
+  <form id="keepas"><input id="setupname" maxlength="40" autocomplete="off" aria-label="Name of the setup"><button>Save</button></form>
+  <p id="setupnote" role="status"></p>
+  <ol id="setups"></ol>
+  <button id="before" data-ic="undo" data-tip="Undoes opening a setup. Press it again to change back." hidden>What I had before</button>
+  <h2 data-ic="loop">My track</h2>
+  <button id="mytrack" data-tip="Count your track pieces to get the length, and see speeds in km/h.">Length and speed</button>
+  <h2 data-ic="gear">Settings</h2>
+  <div class="switch"><span>Language</span><button id="lang"></button></div>
+  <div class="switch" data-tip="Makes everything larger. The page may then need scrolling."><span>Text size</span><div class="pick" id="text" role="group" aria-label="Text size"><button data-text="normal" data-big="1" aria-label="Normal">A</button><button data-text="large" data-big="1.15" aria-label="Large">A</button><button data-text="huge" data-big="1.3" aria-label="Very large">A</button></div></div>
+  <label class="switch" data-tip="Orange, dark blue and light blue in place of red, blue and green. They stay different for colour-blind eyes."><input type="checkbox" id="colors"> Colours for colour-blind eyes</label>
+  <label class="switch"><input type="checkbox" id="snowing"> Snow in winter</label>
+  <label class="switch"><input type="checkbox" id="hints"> Explain buttons under the mouse</label>
+  <button id="who" data-ic="smile">About this app</button>
+</div>
+<div id="guide" popover="manual" role="dialog" aria-labelledby="guidetitle">
+  <div id="guidebar" data-tip="Drag this bar to move the guide."><h2 id="guidetitle" data-ic="drive">How to use this app</h2><button id="guideshut" aria-label="Close">×</button></div>
+  <div id="guidepages"><svg id="guidepic" viewBox="0 0 360 132" aria-hidden="true"></svg>
+  <details name="guide"><summary><span data-ic="go">First drive</span></summary>
+    <ol><li>Press the green button on your train and wait until it shows Connected at the top left. The first train that ever connects is train 1.</li><li>Choose Automatic if a webcam can see your track, or Manual if you have no camera.</li><li>Tell the train what to do. The next chapters show how.</li><li>Press Play. Stop slows the trains down, and a second press brakes at once. The Esc key works like Stop.</li><li>Stay near your trains. If anything goes wrong, the green button on the train always turns it off.</li></ol></details>
+  <details name="guide"><summary><span data-ic="camera">Automatic, with a camera</span></summary>
+    <ol><li>Point a webcam at the track so that it stands still, and turn the camera on. It is fine if it sees only a part of the track.</li><li>Lay the yellow track over yours: press “Move the track” and drag it. Or press “Find it by driving” and let the train show it.</li><li>Look at the arrows. They must point the way your train drives.</li><li>Click the track where something should happen, and choose what.</li><li>Press Play and keep this page in view. The trains stop when the camera can no longer watch.</li></ol></details>
+  <details name="guide"><summary><span data-ic="steps">Points on the track</span></summary>
+    <dl><dt data-ic="stop">Stop</dt><dd>The train slows down, waits as long as you say and drives on. It can play one sound when it arrives and another when it leaves.</dd><dt data-ic="fast">Speed up or slow down</dt><dd>The new speed lasts until the next point that changes it.</dd><dt data-ic="sound">Sound and light</dt><dd>Any point can blow the whistle, ring the bell or switch the light.</dd><dt data-ic="loop">Not every time</dt><dd>Under “When” a point can work on every pass, on every second one or on every third. So the train can stop at two stations by turns.</dd><dt data-ic="move">Move or remove</dt><dd>Drag a point to move it. Hold Shift or Cmd and the track comes along. Backspace removes it, and Undo brings it back.</dd><dt data-ic="camera">Camera at this point</dt><dd>Each point can have its own size and sensitivity, and look for movement, one colour or both.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="hand">Play along with hands and bricks</span></summary>
+    <dl><dt data-ic="hand">Stop signal</dt><dd>Press “+ Stop signal” and click any place in the picture. While your hand or a brick is there, the trains stop. Take it away and they drive on.</dd><dt data-ic="go">Green signal</dt><dd>While a brick is there, the trains drive on without stopping.</dd><dt data-ic="house">Where it counts</dt><dd>A signal can stop all trains wherever they are, or hold them at one point, such as the station.</dd><dt data-ic="color">A signal on the track</dt><dd>Let it look for one colour that your trains do not have. Otherwise a passing train sets it off.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="train">Two trains</span></summary>
+    <dl><dt data-ic="color">A colour for each</dt><dd>Under “Trains”, press “+ Colour” and click a colour in the picture that only this train has.</dd><dt data-ic="loop">On one track</dt><dd>Put at least 3 points on it. Each train waits at a point until the way ahead is free.</dd><dt data-ic="stop">Wait for each other</dt><dd>A point can hold a train until the other one has passed a point that you choose.</dd><dt data-ic="back">Mixed up?</dt><dd>In Manual, open “Keep the trains apart” and press “Swap train 1 and 2”.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="steps">Manual, without a camera</span></summary>
+    <dl><dt data-ic="steps">Program</dt><dd>A drive made of timed steps. Click the landscape to add a step, then drag its dot: up is faster, right is longer.</dd><dt data-ic="loop">Loop</dt><dd>Put STOP houses, road crossings and sound signs on a drawn track. They work on every lap.</dd><dt data-ic="clock">Time your laps first</dt><dd>The loop needs to know how long a lap takes. Let the train drive at one speed, press Start on the stopwatch when it passes a mark, then Lap each time it passes again. Then press “Use as lap time”.</dd><dt data-ic="moving">Keep it on time</dt><dd>Batteries and load change the speed. While it drives, press “Train 1 passes the mark” just as it does, and the app corrects itself.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="sound">Sounds, light and Christmas</span></summary>
+    <dl><dt data-ic="sound">Play a sound now</dt><dd>Press the big coloured bricks: whistle, horn, bell and more.</dd><dt data-ic="train">Sound while driving</dt><dd>Choose a steam engine, a diesel, an electric train or a tram. It follows the speed of the train.</dd><dt data-ic="light">Light now</dt><dd>Switches the light of the chosen train right away: on, dim, blinking or off.</dd><dt data-ic="smile">Christmas</dt><dd>The little tree at the top brings lights, music and Santa.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="gear">The menu</span></summary>
+    <dl><dt data-ic="train">My setups</dt><dd>Save everything under a name, and next time your trains drive the same way.</dd><dt data-ic="loop">Length and speed</dt><dd>Count your track pieces and see how long your track is, how fast the train goes, and how fast a real one would be.</dd><dt data-ic="color">Easier to see</dt><dd>Larger text, and colours that colour-blind eyes can tell apart.</dd></dl></details>
+  <details name="guide"><summary><span data-ic="undo">When something goes wrong</span></summary>
+    <dl><dt data-ic="train">The train does not answer</dt><dd>It falls asleep after a while. Press its green button and give it a few seconds.</dd><dt data-ic="camera">The camera misses the train</dt><dd>Move “Sensitivity” to the right or make the points larger. More light in the room helps too.</dd><dt data-ic="light">A shadow sets off a point</dt><dd>Move “Sensitivity” to the left or make that point smaller.</dd><dt data-ic="hand">A signal stays on</dt><dd>Take everything away from it and press “It is empty now”.</dd><dt data-ic="slow">The train stalls</dt><dd>Give it a speed of 30 or more, a lighter load or fresh batteries.</dd></dl></details>
+  <p>This app is a Christmas gift to brick fans around the world. Have fun!</p></div>
+</div>
+<div id="tip" role="tooltip" hidden></div>
+<script src="icons.js"></script>
+<script src="words.js"></script>
+<script src="app.js"></script>
+</html>
