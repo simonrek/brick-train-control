@@ -40,6 +40,7 @@ Everything in this project that somebody else made, and the tools it was made wi
 
 ## Tools it was made with
 
+- [Shields.io](https://shields.io/), for the small labels at the top of the description, Apache 2.0
 - [Claude Code](https://claude.com/claude-code), which wrote the code and drew the pictures
 - [FFmpeg](https://ffmpeg.org/), for cutting the sounds
 - [Node.js](https://nodejs.org/) and [Google Chrome](https://www.google.com/chrome/), for testing the page

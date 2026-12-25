@@ -1,3 +1,6 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
 """Page server for the trains. Started by "Start train.command"; edits the program files and passes commands to train.py."""
 import json
 import os

@@ -2,10 +2,16 @@
 # Double-click to connect the train and open its page. Keep this window open; Ctrl-C brakes and quits.
 cd "${0:A:h}" && rm -f commands && mkfifo commands || exit 1
 export PYTHONUNBUFFERED=1 PATH="/opt/homebrew/bin:$HOME/.local/bin:$PATH"
-command -v uv >/dev/null || { rm -f commands; echo "This needs uv: https://docs.astral.sh/uv/getting-started/installation/ Install it, then open this file again."; exit 1 }
-python3 controller.py &
+# uv gets Python and the Bluetooth library; it is missing only the first time
+if ! command -v uv >/dev/null; then
+  echo "This app needs one free helper program, uv, which gets the Bluetooth parts. It comes from https://astral.sh/uv"
+  read -q "?Download and install it now? Press y for yes, any other key for no: " && echo && curl -LsSf https://astral.sh/uv/install.sh | UV_NO_MODIFY_PATH=1 sh
+  command -v uv >/dev/null || { rm -f commands; echo "\nuv is not installed, so the app cannot start. Open this file again to try once more."; exit 1 }
+fi
+uv run controller.py &
 trap "rm -f commands; kill $! 2>/dev/null" EXIT
-(sleep 1; open http://localhost:8017) &
+# the first start may have to download Python, so wait for the page
+(for i in {1..300}; do curl -s -o /dev/null http://localhost:8017 && open http://localhost:8017 && break; sleep 1; done) &
 # caffeinate: a sleeping Mac would leave the train running on its own
 # train.py exits with an error when the hub is not found or drops out: look for it again
 { until caffeinate -i uv run train.py <> commands; do sleep 1; done } 2>&1 | tee status.txt

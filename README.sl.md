@@ -1,12 +1,86 @@
 # Brick train control
 
+[![Različica](https://img.shields.io/github/v/release/simonrek/brick-train-control?label=razli%C4%8Dica&color=d6221c)](https://github.com/simonrek/brick-train-control/releases/latest)
+[![Deluje na macOS](https://img.shields.io/badge/deluje%20na-macOS-0a5cb0)](#kaj-potrebuješ)
+[![Brezplačno, licenca MIT](https://img.shields.io/badge/brezpla%C4%8Dno-licenca%20MIT-1e8a3c)](LICENSE)
+[![100 % na tvojem računalniku](https://img.shields.io/badge/zasebno-100%20%25%20lokalno-6f3fa0)](#kaj-zna)
+[![Jezika: slovenščina in angleščina](https://img.shields.io/badge/jezika-SL%20%7C%20EN-e0a800)](README.md)
+
 Zaženi svoja vlaka iz kock, pozabi nanju in ju samo glej, ali pa posezi vmes z roko, ko te zgodba potrebuje. Enega ali dva vlaka vodiš s strani na svojem Macu. Progo lahko opazuje navadna spletna kamera, zato se vlaka sama ustavita na postaji, počakata drug drugega in zapiskata tam, kjer želiš.
 
-[English](README.md)
+**[Namestitev](#namestitev-v-5-korakih)** | **[Naj ti pomaga UI](#naj-ti-pomaga-umetna-inteligenca)** | **[Ne deluje](#če-kaj-ne-deluje)** | **[Kaj zna](#kaj-zna)** | **[English](README.md)**
 
 ![Samodejno: proga s točkami, kot jo vidi kamera](docs/automatic-sl.png)
 
 *Posneto z navideznima vlakoma in narisano sliko kamere.*
+
+## Kaj potrebuješ
+
+- Mac z Bluetoothom. Na Windows in Linuxu še ne deluje.
+- Vlak z enoto Bluetooth z dvema priključkoma (številka 88009) in njenim motorjem za vlak (88011). Luči (88005) niso obvezne.
+- Katero koli spletno kamero, če želiš, da se vlak sam ustavi na pravih mestih. Brez nje lahko voziš po časovnici.
+
+O programiranju ti ni treba vedeti ničesar.
+
+## Namestitev v 5 korakih
+
+1. **[Prenesi aplikacijo](https://github.com/simonrek/brick-train-control/archive/refs/heads/main.zip)**. V mapi Downloads (Prenosi) odpri datoteko ZIP in novo mapo premakni tja, kjer jo želiš imeti, na primer v Documents (Dokumenti).
+2. **Dvoklikni `Start train.command`** v tej mapi. Prvič macOS sporoči, da datoteke ne more preveriti. Klikni **Done**, odpri **System Settings**, izberi **Privacy & Security**, se pomakni navzdol in klikni **Open Anyway**. To narediš samo enkrat.
+3. **Odgovori na dve vprašanji.** Odpre se okno z besedilom, ki se imenuje Terminal. Če ponudi namestitev pomožnega programa *uv*, pritisni **y**. Če Mac vpraša, ali sme Terminal uporabljati Bluetooth, klikni **Allow**. Prvi zagon potrebuje internet in lahko traja nekaj minut.
+4. **Počakaj na stran**, ki se odpre v brskalniku. Če se ne, pojdi na http://localhost:8017.
+5. **Pritisni zeleni gumb** na vlaku. Ko na strani piše **Povezan**, lahko voziš.
+
+Naslednjič samo dvoklikni `Start train.command` in pritisni zeleni gumb na vlaku. Takrat deluje tudi brez interneta.
+
+Med igro naj okno Terminala ostane odprto. Za konec ga klikni in pritisni **Control-C**: vlaka zavreta in aplikacija se zapre.
+
+## Naj ti pomaga umetna inteligenca
+
+Bi rad, da te kdo vodi? Kopiraj to besedilo v pomočnika UI, na primer Claude, in vodil te bo korak za korakom:
+
+```text
+Pomagaj mi namestiti "Brick train control", brezplačno aplikacijo, ki z Maca vodi vlake iz kock:
+https://github.com/simonrek/brick-train-control
+
+Nisem tehnična oseba, zato prosim:
+- Najprej preberi README.sl.md na tej strani. Če ga ne moreš odpreti, me prosi, naj ga prilepim sem.
+- Vprašaj me, kateri Mac in kateri vlak imam ter ali imam spletno kamero.
+- Daj mi en majhen korak naenkrat, s preprostimi besedami, in počakaj, da povem, da je uspelo.
+- Če lahko na mojem Macu kaj narediš sam, povej, kaj želiš narediti, in počakaj na moj da.
+- "Start train.command" naj dvokliknem jaz. Če ga zaženeš ti, je Bluetooth lahko blokiran.
+- Ne spreminjaj programske opreme v vlaku. Ne izklapljaj zaščite mojega Maca,
+  dovoli samo to eno datoteko v Privacy & Security.
+- Če gre kaj narobe, me vprašaj, kaj piše v oknu Terminala in na strani.
+
+Končava, ko na strani piše "Povezan" in je moj vlak opravil prvo vožnjo.
+```
+
+## Prva samodejna vožnja
+
+1. Izberi **Samodejno** in vklopi kamero.
+2. Povleci rumeno progo čez svojo ali pritisni **Poišči jo z vožnjo**, da jo pokaže vlak.
+3. Klikni progo tam, kjer naj se nekaj zgodi, in izberi, kaj. Če se želiš igrati zraven, dodaj signal kjer koli na sliki.
+4. Če imaš dva vlaka, vsakemu izberi barvo.
+5. Pritisni **Zaženi**.
+
+**Kako deluje ta aplikacija** v meniju desno zgoraj so kratka navodila za vse, ki ostanejo odprta, medtem ko preizkušaš. Razlago dobiš tudi, če z miško greš na gumb ali na **?**.
+
+Ostani v bližini vlakov: to je ljubiteljski projekt in izgubljena povezava ali zakrita kamera ga lahko še vedno preseneti. **Ustavi** vlaka postopoma ustavi, drugi pritisk zavre takoj, zeleni gumb na vlaku pa deluje vedno.
+
+## Če kaj ne deluje
+
+| Kaj vidiš | Kaj narediš |
+| --- | --- |
+| macOS noče odpreti datoteke | System Settings, Privacy & Security, pomakni se navzdol, **Open Anyway**. Gumb je tam približno eno uro po tem, ko datoteko poskusiš odpreti. |
+| Stran se ne odpre | Poglej, ali je okno Terminala še odprto. Če ni, znova dvoklikni `Start train.command`. Nato pojdi na http://localhost:8017. |
+| Vlak se ne poveže | Znova pritisni njegov zeleni gumb in ostani blizu. Zapri aplikacijo za vlak na telefonu ali tablici, ker se vlak pogovarja samo z enim naenkrat. Preveri baterije. |
+| Vlaka še vedno ni | System Settings, Privacy & Security, Bluetooth: vklopi **Terminal** in znova zaženi aplikacijo. |
+| Ni slike kamere | Dovoli kamero, ko brskalnik vpraša. Poglej tudi System Settings, Privacy & Security, Camera: tvoj brskalnik mora biti vklopljen. |
+| Kamera zgreši vlak | **Občutljivost** te točke premakni v desno ali točko povečaj. |
+
+Še vedno ne gre? [Piši mi](https://github.com/simonrek/brick-train-control/issues/new), kaj vidiš, ali uporabi zgornje besedilo za UI.
+
+## Kaj zna
 
 - **Vlak ostane, kot je.** Deluje s programsko opremo, ki je že v vlaku, in brez senzorjev na progi.
 - **Samodejno.** Na sliki kamere položi rumeno črto čez svojo progo in nanjo postavi točke: ustavi, upočasni, pospeši, predvajaj zvok, prižgi luč. Vlak se odzove, ko ga kamera vidi na točki, zato tovor, baterije in dolžina proge niso pomembni. Točka lahko deluje vsakič ali samo vsak drugi ali tretji mimohod.
@@ -24,44 +98,9 @@ Zaženi svoja vlaka iz kock, pozabi nanju in ju samo glej, ali pa posezi vmes z 
 
 ![Ročno: vožnja na časovnici](docs/manual-sl.png)
 
-## Kaj potrebuješ
-
-- Mac z Bluetoothom.
-- Vlak z enoto Bluetooth z dvema priključkoma (številka 88009) in njenim motorjem za vlak (88011). Luči (88005) niso obvezne.
-- [uv](https://docs.astral.sh/uv/getting-started/installation/), ki sam namesti edino potrebno knjižnico za Python ([bleak](https://github.com/hbldh/bleak), za Bluetooth).
-- Za samodejno vožnjo: spletno kamero, ki vidi vsaj del proge.
-
-Narejeno in uporabljano na macOS z brskalnikom Chrome. Na Windows in Linuxu še ne deluje, ker za zvok in budnost računalnika uporablja programe, ki jih ima samo Mac.
-
-## Zagon
-
-1. Prenesi datoteke:
-
-   ```bash
-   git clone https://github.com/simonrek/brick-train-control.git
-   ```
-
-2. V tej mapi dvoklikni **Start train.command**. Stran se odpre na http://localhost:8017. macOS prvič vpraša, ali sme Terminal uporabljati Bluetooth: dovoli mu.
-3. Na vsakem vlaku pritisni zeleni gumb. Prvi, ki se sploh kdaj poveže, postane vlak 1 in to tudi ostane.
-4. Za konec v oknu Terminala pritisni Ctrl-C. Vlaka zavreta in program se konča.
-
-Če namesto tega preneseš ZIP, macOS morda ne bo hotel odpreti datoteke. Dovoli jo v System Settings, Privacy & Security.
-
-## Prva samodejna vožnja
-
-1. Izberi **Samodejno** in vklopi kamero.
-2. Povleci rumeno progo čez svojo ali pritisni **Poišči jo z vožnjo**, da jo pokaže vlak.
-3. Klikni progo tam, kjer naj se nekaj zgodi, in izberi, kaj. Če se želiš igrati zraven, dodaj signal kjer koli na sliki.
-4. Če imaš dva vlaka, vsakemu izberi barvo.
-5. Pritisni **Zaženi**.
-
-**Kako deluje ta aplikacija** v meniju desno zgoraj so kratka navodila za vse, ki ostanejo odprta, medtem ko preizkušaš. Razlago dobiš tudi, če z miško greš na gumb ali na **?**.
-
-Ostani v bližini vlakov: to je ljubiteljski projekt in izgubljena povezava ali zakrita kamera ga lahko še vedno preseneti. **Ustavi** vlaka postopoma ustavi, drugi pritisk zavre takoj, zeleni gumb na vlaku pa deluje vedno.
-
 ## Zgradba
 
-Opis datotek, dodajanje jezikov in podobni projekti so v [angleškem opisu](README.md#how-it-is-built).
+Narejeno in uporabljano na macOS z brskalnikom Chrome. Opis datotek, dodajanje jezikov in podobni projekti so v [angleškem opisu](README.md#how-it-is-built).
 
 ## Licenca
 
