@@ -98,7 +98,8 @@ def main():
     (folder / "train.py").write_text(PRETEND, encoding="utf-8")
     status = lambda: json.loads(ask("/status"))
     log = lambda: (folder / "log.txt").read_text().split()
-    window = subprocess.Popen(["cmd", "/c", str(folder / "Start train.bat")], creationflags=subprocess.CREATE_NEW_CONSOLE)
+    # the same line that Windows runs after a double-click
+    window = subprocess.Popen(f'cmd /c ""{folder / "Start train.bat"}" "', creationflags=subprocess.CREATE_NEW_CONSOLE)
     until("the page opens", lambda: b"<html" in ask("/").lower())
     until("the train connects", lambda: status()["trains"][0])
     ask("/command", "1 40")
