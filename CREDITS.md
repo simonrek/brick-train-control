@@ -37,6 +37,7 @@ Everything in this project that somebody else made, and the tools it was made wi
 - [uv](https://github.com/astral-sh/uv), which gets Python and the library below, MIT or Apache 2.0
 - [bleak](https://github.com/hbldh/bleak), for Bluetooth, MIT
 - The programs that come with macOS: afplay for sounds, caffeinate to stay awake, Terminal
+- The programs that come with Windows: the Command Prompt, PowerShell for getting uv, and its own sound player
 
 ## Tools it was made with
 
@@ -44,4 +45,5 @@ Everything in this project that somebody else made, and the tools it was made wi
 - [Claude Code](https://claude.com/claude-code), which wrote the code and drew the pictures
 - [FFmpeg](https://ffmpeg.org/), for cutting the sounds
 - [Node.js](https://nodejs.org/) and [Google Chrome](https://www.google.com/chrome/), for testing the page
+- [GitHub Actions](https://github.com/features/actions) and [checkout](https://github.com/actions/checkout), MIT, for testing on a Mac and on Windows
 - The description of the hub's Bluetooth protocol that its maker published
