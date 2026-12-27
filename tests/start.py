@@ -107,13 +107,17 @@ def close_window(opened, how):
     if not WINDOWS:
         import signal
         return os.write(opened[1], b"\x03") if how == "control-c" else os.killpg(opened[0], signal.SIGHUP)  # what Terminal sends when its window closes
-    kernel, user = ctypes.windll.kernel32, ctypes.windll.user32  # click the X
-    kernel.GetConsoleWindow.restype = ctypes.c_void_p
-    kernel.FreeConsole()
-    assert kernel.AttachConsole(opened.pid), "no window"
-    window = kernel.GetConsoleWindow()
-    kernel.FreeConsole()
-    assert user.PostMessageW(ctypes.c_void_p(window), 0x0010, 0, 0), "the window did not get the click"
+    user, clicked = ctypes.windll.user32, []
+
+    @ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+    def click(window, _):
+        title = ctypes.create_unicode_buffer(200)
+        user.GetWindowTextW(ctypes.c_void_p(window), title, 200)
+        if "Brick train control" in title.value:
+            clicked.append(user.PostMessageW(ctypes.c_void_p(window), 0x0010, 0, 0))  # the X
+        return True
+    user.EnumWindows(click, None)
+    assert clicked, "its window is not there"
 
 
 def main(how):

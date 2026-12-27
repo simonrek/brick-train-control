@@ -1,7 +1,7 @@
 # Brick train control
 
 [![Različica](https://img.shields.io/github/v/release/simonrek/brick-train-control?label=razli%C4%8Dica&color=d6221c)](https://github.com/simonrek/brick-train-control/releases/latest)
-[![Deluje na macOS, na Windows kot poskusna različica](https://img.shields.io/badge/deluje%20na-macOS%20%7C%20Windows%20(poskusno)-0a5cb0)](#kaj-potrebuješ)
+[![Deluje na macOS, na Windows kot poskusna različica](https://img.shields.io/badge/deluje%20na-macOS%20%7C%20Windows%20%28poskusno%29-0a5cb0)](#kaj-potrebuješ)
 [![Brezplačno, licenca MIT](https://img.shields.io/badge/brezpla%C4%8Dno-licenca%20MIT-1e8a3c)](LICENSE)
 [![100 % na tvojem računalniku](https://img.shields.io/badge/zasebno-100%20%25%20lokalno-6f3fa0)](#kaj-zna)
 [![Jezika: slovenščina in angleščina](https://img.shields.io/badge/jezika-SL%20%7C%20EN-e0a800)](README.md)

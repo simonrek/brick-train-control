@@ -1,7 +1,7 @@
 # Brick train control
 
 [![Version](https://img.shields.io/github/v/release/simonrek/brick-train-control?label=version&color=d6221c)](https://github.com/simonrek/brick-train-control/releases/latest)
-[![Runs on macOS, Windows as a test version](https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows%20(test)-0a5cb0)](#what-you-need)
+[![Runs on macOS, Windows as a test version](https://img.shields.io/badge/runs%20on-macOS%20%7C%20Windows%20%28test%29-0a5cb0)](#what-you-need)
 [![Free, MIT license](https://img.shields.io/badge/free-MIT%20license-1e8a3c)](LICENSE)
 [![100% local](https://img.shields.io/badge/private-100%25%20local-6f3fa0)](#what-it-can-do)
 [![Languages: English and Slovenian](https://img.shields.io/badge/languages-EN%20%7C%20SL-e0a800)](README.sl.md)
