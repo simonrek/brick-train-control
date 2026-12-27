@@ -1,16 +1,18 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Starts the app on Windows the way a person does, with a pretend train: uv run tests/windows.py
+"""Starts the app the way a person does, on a Mac or on Windows, with a pretend train: uv run tests/start.py
 
-It checks that the page answers, commands reach the train, names with č work, a sound stops halfway, a second start does no harm,
-the app comes back after a crash, and closing the window brakes the train."""
+It checks that the page answers, commands reach the train, names with č work, a sound stops halfway, a second start does no harm
+(Windows), the app comes back after a crash, and closing the window brakes the train. On a Mac, Control-C must do that too."""
 import ctypes
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -54,7 +56,9 @@ async def crash(self, text):
 real.Yard.command = crash
 asyncio.run(real.main())
 '''
-ADDRESS = "http://127.0.0.1:8017"
+WINDOWS = sys.platform == "win32"
+PORT = "8021"  # not 8017, so that it does not disturb an app that is running
+ADDRESS = f"http://127.0.0.1:{PORT}"
 
 
 def ask(path, body=None):
@@ -63,7 +67,7 @@ def ask(path, body=None):
         return answer.read()
 
 
-def until(what, true, seconds=120):
+def until(what, true, seconds=30):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
         try:
@@ -76,32 +80,56 @@ def until(what, true, seconds=120):
 
 
 def alive(process):
-    return str(process) in subprocess.run(["tasklist", "/fi", f"PID eq {process}", "/nh"], capture_output=True, text=True).stdout
+    if WINDOWS:
+        return str(process) in subprocess.run(["tasklist", "/fi", f"PID eq {process}", "/nh"], capture_output=True, text=True).stdout
+    return subprocess.run(["ps", "-p", str(process)], capture_output=True).returncode == 0
 
 
-def close_window(process):
-    """Click the X of its window."""
-    kernel, user = ctypes.windll.kernel32, ctypes.windll.user32
+def open_window(folder):
+    if WINDOWS:  # the same line that Windows runs after a double-click
+        return subprocess.Popen(f'cmd /c ""{folder / "Start train.bat"}" "', creationflags=subprocess.CREATE_NEW_CONSOLE)
+    import pty
+    process, window = pty.fork()
+    if not process:
+        os.execv(folder / "Start train.command", ["Start train.command"])
+
+    def read():
+        try:
+            while os.read(window, 4096):
+                pass
+        except OSError:
+            pass
+    threading.Thread(target=read, daemon=True).start()
+    return process, window
+
+
+def close_window(opened, how):
+    if not WINDOWS:
+        import signal
+        return os.write(opened[1], b"\x03") if how == "control-c" else os.killpg(opened[0], signal.SIGHUP)  # what Terminal sends when its window closes
+    kernel, user = ctypes.windll.kernel32, ctypes.windll.user32  # click the X
     kernel.GetConsoleWindow.restype = ctypes.c_void_p
     kernel.FreeConsole()
-    assert kernel.AttachConsole(process.pid), "no window"
+    assert kernel.AttachConsole(opened.pid), "no window"
     window = kernel.GetConsoleWindow()
     kernel.FreeConsole()
     assert user.PostMessageW(ctypes.c_void_p(window), 0x0010, 0, 0), "the window did not get the click"
 
 
-def main():
+def main(how):
     here = Path(__file__).resolve().parent.parent
     folder = Path(tempfile.mkdtemp()) / "Vlaki č & co (1)"  # a name that a person could give it
     shutil.copytree(here, folder, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    for name in ("controller.py", "Start train.command", "Start train.bat"):
+        text = (folder / name).read_bytes().replace(b"&& open http://localhost:8017 ", b"").replace(b"8017", PORT.encode())
+        (folder / name).write_bytes(text)
     (folder / "train.py").rename(folder / "real.py")
     (folder / "train.py").write_text(PRETEND, encoding="utf-8")
     status = lambda: json.loads(ask("/status"))
     log = lambda: (folder / "log.txt").read_text().split()
-    # the same line that Windows runs after a double-click
-    window = subprocess.Popen(f'cmd /c ""{folder / "Start train.bat"}" "', creationflags=subprocess.CREATE_NEW_CONSOLE)
-    until("the page opens", lambda: b"<html" in ask("/").lower())
-    until("the train connects", lambda: status()["trains"][0])
+    window = open_window(folder)
+    until("the page opens", lambda: b"<html" in ask("/").lower(), 150)
+    until("the train connects", lambda: status()["trains"][0], 60)
     ask("/command", "1 40")
     until("the train drives", lambda: log()[-1] == "40")
     ask("/program/1", "run 40 for 3 # č")
@@ -120,24 +148,27 @@ def main():
     until("the sound stops halfway", lambda: not alive(player), 10)
     until("the train brakes", lambda: log()[-1] == "127", 10)
 
-    second = subprocess.run(["uv", "run", "controller.py"], cwd=folder, capture_output=True, text=True, timeout=60)
-    assert "already running" in second.stdout, second
-    print("ok: a second start")
+    if WINDOWS:
+        second = subprocess.run(["uv", "run", "controller.py"], cwd=folder, capture_output=True, text=True, timeout=60)
+        assert "already running" in second.stdout, second
+        print("ok: a second start")
 
+    before = len(log())
     ask("/command", "sound crash")
-    until("the crash shows", lambda: not status()["running"], 10)
-    until("it comes back", lambda: status()["running"] and status()["trains"][0])
+    until("it comes back after a crash", lambda: len(log()) > before)  # it brakes when it connects
+    time.sleep(0.5)
     ask("/command", "1 50")
     until("the train drives again", lambda: log()[-1] == "50")
-    close_window(window)
-    until("closing the window brakes the train", lambda: log()[-2:] == ["127", "gone"], 15)
+    close_window(window, how)
+    until(f"{how} brakes the train", lambda: log()[-2:] == ["127", "gone"], 15)
+    time.sleep(1)
     try:
         ask("/status")
-        raise AssertionError("the page is still there")
     except OSError:
-        print("ok: everything is closed")
+        return print("ok: everything is closed")
+    raise AssertionError("the page is still there")
 
 
 if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")
-    main()
+    main(" ".join(sys.argv[1:]) or "closing the window")

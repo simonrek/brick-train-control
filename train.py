@@ -27,6 +27,7 @@ import math
 import os
 import re
 import select
+import signal
 import sys
 import threading
 from pathlib import Path
@@ -634,7 +635,7 @@ class Yard:
         job.add_done_callback(self.sounds.discard)
 
     async def perform(self, path):
-        player = await asyncio.create_subprocess_exec(*PLAYER, str(path))
+        player = await asyncio.create_subprocess_exec(*PLAYER, str(path), stdin=asyncio.subprocess.DEVNULL)  # sharing the commands would block it on Windows
         try:
             await player.wait()
         finally:
@@ -1148,6 +1149,10 @@ async def main():
         threading.Thread(target=listen, daemon=True).start()
     else:
         loop.add_reader(sys.stdin, read_input)
+        # Control-C arrives twice, from Terminal and from uv, and the second one used to end this before the trains had braked.
+        # Closing the Terminal window brakes them too.
+        for ending in (signal.SIGINT, signal.SIGHUP):
+            loop.add_signal_handler(ending, inputs.put_nowait, "q")
     print("Looking for trains. Press the green button on each one.")
     jobs = [asyncio.create_task(yard.look()), asyncio.create_task(yard.report())]
     waiting = None
