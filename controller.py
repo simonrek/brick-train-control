@@ -11,6 +11,7 @@ import tempfile
 import threading
 import time
 import webbrowser
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -212,7 +213,8 @@ def windows():
     with open(HERE / "status.txt", "wb") as log, open(HERE / "status.txt", errors="replace") as shown:
         try:
             while True:  # train.py ends with an error when Bluetooth fails: start it again
-                (HERE / "status.json").unlink(missing_ok=True)  # the trains of the last run are not connected any more
+                with suppress(PermissionError):  # the page may be reading it
+                    (HERE / "status.json").unlink(missing_ok=True)  # the trains of the last run are not connected any more
                 train = subprocess.Popen(["uv", "run", "train.py"], cwd=HERE, stdin=subprocess.PIPE, stdout=log, stderr=log, bufsize=0, creationflags=subprocess.CREATE_NO_WINDOW)
                 while train.poll() is None:
                     time.sleep(0.2)
