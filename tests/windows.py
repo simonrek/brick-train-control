@@ -1,0 +1,142 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""Starts the app on Windows the way a person does, with a pretend train: uv run tests/windows.py
+
+It checks that the page answers, commands reach the train, names with č work, a sound stops halfway, a second start does no harm,
+the app comes back after a crash, and closing the window brakes the train."""
+import ctypes
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+PRETEND = '''# /// script
+# requires-python = ">=3.11"
+# dependencies = ["bleak>=3,<4"]
+# ///
+import asyncio, os, sys
+import real
+
+class Hub:
+    address = "AA:BB"
+    def __init__(self, *_, **__): pass
+    async def connect(self): pass
+    async def disconnect(self): note("gone")
+    async def start_notify(self, _, tell):
+        self.tell = tell
+        tell(None, bytearray.fromhex("0f0004000102000000001000000010"))
+    async def write_gatt_char(self, _, data):
+        await asyncio.sleep(0.01)
+        if data[2] == 0x81 and data[3] == 0:
+            note(int.from_bytes(data[7:8], "little", signed=True))
+
+def note(what):
+    with open("log.txt", "a") as log:
+        print(what, file=log)
+
+async def find_hub(connected):
+    await asyncio.sleep(0.3)
+    return None if connected else "AA:BB"
+
+real.BleakClient, real.find_hub = Hub, find_hub
+real.PLAYER = [sys.executable, "-c", "import os, time; open('playing.txt', 'w').write(str(os.getpid())); time.sleep(60)"]
+command = real.Yard.command
+async def crash(self, text):
+    if text == "sound crash":
+        os._exit(3)
+    await command(self, text)
+real.Yard.command = crash
+asyncio.run(real.main())
+'''
+ADDRESS = "http://127.0.0.1:8017"
+
+
+def ask(path, body=None):
+    request = urllib.request.Request(ADDRESS + path, None if body is None else body.encode(), {"X-Train": "1"})
+    with urllib.request.urlopen(request, timeout=5) as answer:
+        return answer.read()
+
+
+def until(what, true, seconds=120):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        try:
+            if true():
+                return print("ok:", what, flush=True)
+        except (OSError, urllib.error.URLError):
+            pass
+        time.sleep(0.1)
+    raise AssertionError(what)
+
+
+def alive(process):
+    return str(process) in subprocess.run(["tasklist", "/fi", f"PID eq {process}", "/nh"], capture_output=True, text=True).stdout
+
+
+def close_window(process):
+    """Click the X of its window."""
+    kernel, user = ctypes.windll.kernel32, ctypes.windll.user32
+    kernel.GetConsoleWindow.restype = ctypes.c_void_p
+    kernel.FreeConsole()
+    assert kernel.AttachConsole(process.pid), "no window"
+    window = kernel.GetConsoleWindow()
+    kernel.FreeConsole()
+    assert user.PostMessageW(ctypes.c_void_p(window), 0x0010, 0, 0), "the window did not get the click"
+
+
+def main():
+    here = Path(__file__).resolve().parent.parent
+    folder = Path(tempfile.mkdtemp()) / "Vlaki č & co (1)"  # a name that a person could give it
+    shutil.copytree(here, folder, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+    (folder / "train.py").rename(folder / "real.py")
+    (folder / "train.py").write_text(PRETEND, encoding="utf-8")
+    status = lambda: json.loads(ask("/status"))
+    log = lambda: (folder / "log.txt").read_text().split()
+    window = subprocess.Popen(["cmd", "/c", str(folder / "Start train.bat")], creationflags=subprocess.CREATE_NEW_CONSOLE)
+    until("the page opens", lambda: b"<html" in ask("/").lower())
+    until("the train connects", lambda: status()["trains"][0])
+    ask("/command", "1 40")
+    until("the train drives", lambda: log()[-1] == "40")
+    ask("/program/1", "run 40 for 3 # č")
+    ask("/setup/save", "Postaja č")
+    assert "Postaja č" in status()["setups"] and "č" in status()["programs"][0], status()
+    seen = [status()["running"] for _ in range(1500)]
+    assert all(seen), f"the page lost the train {seen.count(False)} times"
+    print("ok: 1500 looks at the status")
+
+    ask("/command", "sound bell")
+    until("a sound plays", lambda: (folder / "playing.txt").exists() and (folder / "playing.txt").read_text())
+    player = int((folder / "playing.txt").read_text())
+    assert alive(player)
+    ask("/command", "s")
+    ask("/command", "s")
+    until("the sound stops halfway", lambda: not alive(player), 10)
+    until("the train brakes", lambda: log()[-1] == "127", 10)
+
+    second = subprocess.run(["uv", "run", "controller.py"], cwd=folder, capture_output=True, text=True, timeout=60)
+    assert "already running" in second.stdout, second
+    print("ok: a second start")
+
+    ask("/command", "sound crash")
+    until("the crash shows", lambda: not status()["running"], 10)
+    until("it comes back", lambda: status()["running"] and status()["trains"][0])
+    ask("/command", "1 50")
+    until("the train drives again", lambda: log()[-1] == "50")
+    close_window(window)
+    until("closing the window brakes the train", lambda: log()[-2:] == ["127", "gone"], 15)
+    try:
+        ask("/status")
+        raise AssertionError("the page is still there")
+    except OSError:
+        print("ok: everything is closed")
+
+
+if __name__ == "__main__":
+    sys.stdout.reconfigure(encoding="utf-8")
+    main()

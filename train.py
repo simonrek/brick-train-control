@@ -4,7 +4,7 @@
 # ///
 """Drive two toy brick trains (stock hub firmware) from this computer over Bluetooth.
 
-"Start train.command" runs this and sends it commands, one per line:
+"Start train.command" (Mac) or controller.py (Windows) runs this and sends it commands, one per line:
   play                    run program.txt on train 1 and program2.txt on train 2, together,
                           with the STOP houses and crossings in track.txt
   s                       slow both trains down to a stop; a second s, while they slow down, brakes at once
@@ -28,6 +28,7 @@ import os
 import re
 import select
 import sys
+import threading
 from pathlib import Path
 from typing import NamedTuple
 
@@ -45,6 +46,17 @@ AUTO = HERE / "auto.txt"  # the points of Automatic, which a camera watches
 TRACK = HERE / "track.txt"  # one loop or two, with their STOP houses and crossings
 KNOWN = HERE / "trains.txt"  # one Bluetooth address per line: line 1 is train 1
 SOUNDS = HERE / "sounds"  # any audio file put here can be used by its name
+WINDOWS = sys.platform == "win32"
+# One program per sound, so that sounds can overlap and stop halfway. Windows has no such program, so there a second Python plays it.
+PLAYER = ["afplay"] if not WINDOWS else [sys.executable, "-c", """
+import sys, ctypes, winsound
+path = sys.argv[1]
+if path.lower().endswith(".wav"):
+    winsound.PlaySound(path, winsound.SND_FILENAME | winsound.SND_NODEFAULT)
+else:
+    for order in (f'open "{path}" alias it', "play it wait"):
+        ctypes.windll.winmm.mciSendStringW(order, None, 0, None)
+"""]
 AUDIO = {".wav", ".mp3", ".m4a", ".aac", ".aif", ".aiff", ".flac"}
 TICK = 0.1
 PACE = 20  # speed lost or gained per second when a change has no time of its own
@@ -622,7 +634,7 @@ class Yard:
         job.add_done_callback(self.sounds.discard)
 
     async def perform(self, path):
-        player = await asyncio.create_subprocess_exec("afplay", str(path))
+        player = await asyncio.create_subprocess_exec(*PLAYER, str(path))
         try:
             await player.wait()
         finally:
@@ -1099,8 +1111,12 @@ class Yard:
     async def report(self):
         fresh = HERE / "status.json.new"
         while True:
-            fresh.write_text(json.dumps(self.status()))
-            fresh.replace(HERE / "status.json")
+            try:
+                fresh.write_text(json.dumps(self.status()))
+                fresh.replace(HERE / "status.json")
+            except PermissionError:
+                if not WINDOWS:  # it refuses while another program reads the file; the next try is only 0.2 seconds away
+                    raise
             await asyncio.sleep(0.2)
 
 
@@ -1113,7 +1129,7 @@ async def find_hub(connected):
 
 async def main():
     yard, inputs, loop = Yard(), asyncio.Queue(), asyncio.get_running_loop()
-    while select.select([sys.stdin], [], [], 0)[0] and os.read(sys.stdin.fileno(), 4096):
+    while not WINDOWS and select.select([sys.stdin], [], [], 0)[0] and os.read(sys.stdin.fileno(), 4096):
         pass  # drop commands sent before this was ready, so no train starts by surprise
 
     def read_input():
@@ -1121,7 +1137,17 @@ async def main():
         for line in os.read(sys.stdin.fileno(), 4096).decode(errors="replace").splitlines() or ["q"]:
             inputs.put_nowait(line)
 
-    loop.add_reader(sys.stdin, read_input)
+    def listen():
+        """Windows can only wait for commands in a thread. They end when controller.py is gone, and then the trains must brake."""
+        while data := os.read(sys.stdin.fileno(), 4096):
+            for line in data.decode(errors="replace").splitlines():
+                loop.call_soon_threadsafe(inputs.put_nowait, line)
+        loop.call_soon_threadsafe(inputs.put_nowait, "q")
+
+    if WINDOWS:
+        threading.Thread(target=listen, daemon=True).start()
+    else:
+        loop.add_reader(sys.stdin, read_input)
     print("Looking for trains. Press the green button on each one.")
     jobs = [asyncio.create_task(yard.look()), asyncio.create_task(yard.report())]
     waiting = None
@@ -1144,7 +1170,8 @@ async def main():
             except (BleakError, TimeoutError):
                 yard.problem = "The train did not answer. Use its green button if it is still moving."
     finally:
-        loop.remove_reader(sys.stdin)
+        if not WINDOWS:
+            loop.remove_reader(sys.stdin)
         for job in [*jobs, waiting]:
             if job:
                 job.cancel()

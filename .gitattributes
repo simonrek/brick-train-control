@@ -1,0 +1,3 @@
+# Windows reads its start file only with its own line endings, and the Mac only with these
+*.bat -text
+*.command text eol=lf

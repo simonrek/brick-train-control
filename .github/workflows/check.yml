@@ -1,0 +1,47 @@
+# Checks every change on a Mac and on Windows, with pretend trains
+name: check
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  mac:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: curl -LsSf https://astral.sh/uv/install.sh | sh && echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: uv run train.py --check
+      - run: uv run controller.py --check
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: cmd
+    steps:
+      - uses: actions/checkout@v5
+      # the start file itself must offer to install uv, and say what to do after a no
+      - run: |
+          where uv && exit /b 1
+          echo n| "Start train.bat" > no.txt
+          type no.txt
+          findstr /c:"uv is not installed" no.txt || exit /b 1
+          exit /b 0
+      - run: |
+          (echo y) > yes.txt
+          start "" /b cmd /c ""Start train.bat" < yes.txt > first.txt 2>&1"
+          powershell -Command "for ($i = 0; $i -lt 180; $i++) { try { if ((Invoke-RestMethod http://localhost:8017/status).running) { exit 0 } } catch {}; Start-Sleep 1 }; exit 1"
+          set FAILED=%errorlevel%
+          powershell -Command "Start-Sleep 15"
+          type first.txt
+          type status.txt
+          taskkill /f /im python.exe
+          exit /b %FAILED%
+      - run: echo %USERPROFILE%\.local\bin>> "%GITHUB_PATH%"
+      - run: uv run train.py --check
+        env:
+          PYTHONUTF8: 1
+      - run: uv run controller.py --check
+        env:
+          PYTHONUTF8: 1
+      - run: uv run tests/windows.py

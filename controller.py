@@ -1,17 +1,22 @@
 # /// script
 # requires-python = ">=3.11"
 # ///
-"""Page server for the trains. Started by "Start train.command"; edits the program files and passes commands to train.py."""
+"""Page server for the trains. Started by "Start train.command" or "Start train.bat"; edits the program files and passes commands to train.py."""
 import json
 import os
 import re
+import subprocess
 import sys
 import tempfile
 import threading
+import time
+import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+WINDOWS = sys.platform == "win32"
+train = None  # train.py, when this program runs it: only on Windows
 PORT = int(sys.argv[1]) if sys.argv[1:2] and sys.argv[1].isdigit() else 8017
 PROGRAMS = {"/program/1": HERE / "program.txt", "/program/2": HERE / "program2.txt"}
 FILES = PROGRAMS | {"/track": HERE / "track.txt", "/auto": HERE / "auto.txt"}
@@ -31,6 +36,12 @@ RUNNING = {f"/sounds/running/{p.stem.replace(' ', '%20')}": p for p in (HERE / "
 
 def send(data):
     """Raises OSError when train.py is not listening."""
+    if WINDOWS:
+        if not train or train.poll() is not None:
+            raise OSError("train.py is not running")
+        if data:
+            train.stdin.write(data)
+        return
     pipe = os.open(HERE / "commands", os.O_WRONLY | os.O_NONBLOCK)
     try:
         os.write(pipe, data)
@@ -75,10 +86,19 @@ def setup(does, name):
             path.unlink(missing_ok=True) if text is None else path.write_text(text)
 
 
+def latest():
+    for _ in range(50):
+        try:
+            return json.loads((HERE / "status.json").read_text())
+        except PermissionError:  # Windows, in the moment that train.py replaces the file
+            time.sleep(0.01)
+    raise OSError("status.json stays locked")
+
+
 def status():
     try:
         send(b"")
-        now = json.loads((HERE / "status.json").read_text()) | {"running": True}
+        now = latest() | {"running": True}
     except (OSError, ValueError):
         now = {"running": False, "problem": "", "trains": [None, None]}
     return now | {"programs": [path.read_text() if path.exists() else "" for path in PROGRAMS.values()],
@@ -173,7 +193,38 @@ def check():
     print("Self-check passed")
 
 
+def windows():
+    """What "Start train.command" does on a Mac. train.py gets a hidden window of its own: closing the visible one ends this
+    program at once, and train.py notices that and still has the time to brake."""
+    global train
+    import ctypes
+    address = f"http://127.0.0.1:{PORT}"
+    ThreadingHTTPServer.allow_reuse_address = False  # on Windows this would let two servers share the port
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
+    except OSError:
+        webbrowser.open(address)
+        return print("The app is already running, in another window.")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # stay awake: a sleeping computer would leave the train running on its own
+    print(f"The page is {address}\nKeep this window open while you play. To finish, close it: the trains brake.\n")
+    webbrowser.open(address)
+    with open(HERE / "status.txt", "wb") as log, open(HERE / "status.txt", errors="replace") as shown:
+        try:
+            while True:  # train.py ends with an error when Bluetooth fails: start it again
+                train = subprocess.Popen(["uv", "run", "train.py"], cwd=HERE, stdin=subprocess.PIPE, stdout=log, stderr=log, bufsize=0, creationflags=subprocess.CREATE_NO_WINDOW)
+                while train.poll() is None:
+                    time.sleep(0.2)
+                    print(shown.read(), end="", flush=True)
+                time.sleep(1)
+        except KeyboardInterrupt:
+            train.stdin.close()
+            train.wait(15)
+
+
 if __name__ == "__main__":
     if "--check" in sys.argv:
         sys.exit(check())
+    if WINDOWS:
+        sys.exit(windows())
     ThreadingHTTPServer(("127.0.0.1", PORT), Handler).serve_forever()
