@@ -122,6 +122,6 @@ Narejeno in uporabljano na macOS z brskalnikom Chrome. Opis datotek, dodajanje j
 
 ## Licenca
 
-Aplikacija je brezplačna in odprtokodna, za vse: uporabljaj, spreminjaj in deli. Pogoje določa licenca [MIT](LICENSE). Posnetki v mapi `sounds/` ohranijo svoje licence (CC0, CC BY 3.0 in CC BY 4.0); glej [vire](CREDITS.md).
+Aplikacija je brezplačna in odprtokodna, za vse: uporabljaj, spreminjaj in deli. Pogoje določa licenca [MIT](LICENSE). Posnetki v mapi `sounds/` ohranijo svoje licence (javna last, CC0, CC BY 3.0 in CC BY 4.0); glej [vire](CREDITS.md).
 
 To je delo ljubitelja, narejeno za igro. Noben izdelovalec igrač ga ni naredil, ga ne sponzorira in ne podpira.

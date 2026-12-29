@@ -3,8 +3,8 @@
 # ///
 """Starts the app the way a person does, on a Mac or on Windows, with a pretend train: uv run tests/start.py
 
-It checks that the page answers, commands reach the train, names with č work, a sound stops halfway, a second start does no harm
-(Windows), the app comes back after a crash, and closing the window brakes the train. On a Mac, Control-C must do that too."""
+It checks that the page answers, commands reach the train, names with č work, a sound stops halfway, a second start does no
+harm, the app comes back after a crash, and closing the window brakes the train. On a Mac, Control-C must do that too."""
 import ctypes
 import json
 import os
@@ -152,10 +152,10 @@ def main(how):
     until("the sound stops halfway", lambda: not alive(player), 10)
     until("the train brakes", lambda: log()[-1] == "127", 10)
 
-    if WINDOWS:
-        second = subprocess.run(["uv", "run", "controller.py"], cwd=folder, capture_output=True, text=True, timeout=60)
-        assert "already running" in second.stdout, second
-        print("ok: a second start")
+    second = subprocess.run(["uv", "run", "controller.py"] if WINDOWS else [folder / "Start train.command"], cwd=folder, capture_output=True, text=True, timeout=60)
+    assert "already running" in second.stdout, second
+    ask("/command", "1 30")
+    until("a second start leaves the train to the first", lambda: log()[-1] == "30")
 
     before = len(log())
     ask("/command", "sound crash")

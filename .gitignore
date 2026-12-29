@@ -8,6 +8,7 @@ setups/
 # written while it runs
 status.txt
 status.json
+status.json.new
 commands
 __pycache__/
 .DS_Store

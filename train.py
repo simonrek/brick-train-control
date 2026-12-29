@@ -30,6 +30,7 @@ import select
 import signal
 import sys
 import threading
+from contextlib import suppress
 from pathlib import Path
 from typing import NamedTuple
 
@@ -116,7 +117,7 @@ def parse_program(text):
                         "'stop for 5', 'light on', 'repeat 2' or 'repeat forever'"
                     )
             seconds = float(seconds)
-            if not 0 < seconds < math.inf:
+            if not 0.01 <= seconds < math.inf:  # shorter ones, repeated for ever, would take all the time of the computer
                 raise ValueError("time must be more than 0 seconds")
             steps.append((words[0], power, seconds, light, sound))
             sound = None
@@ -142,6 +143,8 @@ def parse_settings(text):
                 found["loss"] = float(loss)
             case ["#", "steps", "by", "time"]:
                 found["by_time"] = True  # otherwise steps start at the same places, also when the train is faster or slower than planned
+    if any(power <= 0 or not 0 < seconds < math.inf for power, seconds in laps.items()) or not 0 < found.get("length", 1) < math.inf or not all(map(math.isfinite, found.values())):
+        raise ValueError("The measured laps in this program are not right. Measure them again.")
     if not laps:
         found.pop("length", None)
         return found
@@ -390,6 +393,7 @@ class Train:
         self.level = self.pace = 0.0  # on the way to self.goal
         self.speed, self.light, self.blink = 0, "on", None
         self.waiting = self.on_track = self.lost = self.held = False
+        self.tended = False  # drives only for as long as a camera watches
         self.dwell = self.limit = self.seen = 0.0
         self.share = 1.0  # how fast the program's clock runs
         self.place, self.moved_at, self.settings = 0.0, 0.0, {}
@@ -568,13 +572,14 @@ class Train:
         self.blink = asyncio.create_task(self.shine(mode)) if self.light_port is not None else None
 
     async def shine(self, mode):
+        port = self.light_port
         try:
-            await self.send(power_message(self.light_port, LIGHTS[mode]))
+            await self.send(power_message(port, LIGHTS[mode]))
             while mode == "blink":
                 for power in (0, 100):
                     await asyncio.sleep(0.5)
-                    await self.send(power_message(self.light_port, power))
-        except (BleakError, TimeoutError):
+                    await self.send(power_message(port, power))
+        except (BleakError, OSError):
             pass  # the drive loop notices a lost train; a light must not stop it
 
 
@@ -599,6 +604,8 @@ class Yard:
         self.trains, self.problem, self.gap, self.track = [None, None], "", 0.3, Track()
         self.sounds = set()
         self.auto, self.watched, self.events = Auto(), 0.0, 0  # the points, until when the page watches them, and how many things happened
+        self.eyes = {}  # what each open page with a camera sees: until when that counts, and its halts and greens
+        self.finished = 0  # programs that reached their end
         self.halts, self.greens = set(), set()  # numbers of the points where a signal stops trains, or lets them through without a stop; 0 is everywhere
 
     def other(self, train):
@@ -645,13 +652,16 @@ class Yard:
     async def stop_all(self):
         for job in self.sounds:
             job.cancel()
-        results = await asyncio.gather(*(t.stop() for t in self.trains if t), return_exceptions=True)
-        if any(results):
+        left = [t for t in self.trains if t]
+        for _ in range(2):  # a brake that did not arrive is sent once more
+            results = await asyncio.gather(*(t.stop() for t in left), return_exceptions=True)
+            left = [t for t, error in zip(left, results) if error]
+        if left:
             self.problem = "A train did not answer the brake. Use its green button."
 
     async def halt(self):
         moving = [t for t in self.trains if t and t.speed]
-        if not moving or any(t.goal == 0 for t in moving):
+        if all(t.goal == 0 for t in moving):  # a second Stop, or nothing drives
             return await self.stop_all()
         for job in self.sounds:
             job.cancel()
@@ -686,7 +696,8 @@ class Yard:
             await asyncio.wait_for(train.motor_found.wait(), 5)
             await train.drive(BRAKE)  # it may still be rolling after a lost connection
         except TimeoutError:
-            self.problem = "A hub connected, but it has no train motor plugged in."
+            if not train.lost:
+                self.problem = "A hub connected, but it has no train motor plugged in."
             await client.disconnect()
             return
         except BaseException:
@@ -699,7 +710,7 @@ class Yard:
         asyncio.create_task(self.drive_loop(train))
 
     def slot(self, address):
-        known = (KNOWN.read_text().split() if KNOWN.exists() else [])[:2]
+        known = (KNOWN.read_text(errors="replace").split() if KNOWN.exists() else [])[:2]
         if address in known and self.trains[known.index(address)] is None:
             return known.index(address)
         slot = len(known) if len(known) < 2 and self.trains[len(known)] is None else self.trains.index(None)
@@ -726,6 +737,7 @@ class Yard:
                 elif run:
                     index, round_number = run.index, run.round
                     if not train.advance(run, passed):
+                        self.finished += 1
                         train.glide(0)
                     else:
                         if (index, round_number) != (run.index, run.round):
@@ -742,24 +754,25 @@ class Yard:
                             train.waiting = free < math.inf and train.held and not train.limit and train.dwell <= 0
                         if want != train.speed:
                             await train.drive(want or BRAKE)
-                elif self.room(train, train.speed) < math.inf and train.speed:
-                    await train.stop()  # rolling out towards a crossing that the other train is using
+                elif (self.room(train, train.speed) < math.inf
+                      or self.track.shared and train.on_track and not keep_apart(train, self.other(train), train.speed, self.gap)) and train.speed:
+                    await train.stop()  # rolling out towards the other train, or a crossing that it is using
+                elif train.tended and train.goal != 0 and train.speed and now > self.watched:
+                    await self.give_up("The camera stopped watching, so the trains were stopped. Keep this page in view.")
                 elif train.goal is not None:
                     await train.glide_on(passed)
                 await asyncio.sleep(TICK)
-        except (BleakError, TimeoutError) as error:
+        except Exception as error:  # whatever it is, a train without this loop must not keep driving
             print(f"Train stopped answering: {error!r}")
         number = self.trains.index(train)
         self.trains[number] = None
         if train.blink:
             train.blink.cancel()
         print(f"Train {number + 1} disconnected")
-        await self.stop_all()  # its place is unknown now, so nothing else may keep moving
-        self.problem = f"Train {number + 1} lost its connection, so the other train was stopped."
-        try:
-            await asyncio.wait_for(train.client.disconnect(), 5)
-        except (BleakError, TimeoutError):
-            pass
+        await self.give_up(f"Train {number + 1} lost its connection, so the other train was stopped.")  # its place is unknown now
+        for last_try in (train.stop, train.client.disconnect):  # perhaps it still listens
+            with suppress(Exception):
+                await asyncio.wait_for(last_try(), 5)
 
     async def enter(self, train, run):
         """The light and sound of the step that starts now."""
@@ -824,6 +837,9 @@ class Yard:
             if None in (trips[0].last, trips[1].last) or trips[0].last == trips[1].last:
                 raise ValueError("Two trains on one track must start between different points.")
         await self.stop_all()
+        for number in trips:
+            if not self.trains[number]:  # lost while they braked
+                raise ValueError(f"Train {number + 1} is not connected.")
         self.auto, self.events = auto, 0
         self.watched = asyncio.get_running_loop().time() + 3
         for number, trip in trips.items():
@@ -907,6 +923,7 @@ class Yard:
     async def steer(self, train, passed):
         """The power for a train in Automatic."""
         trip, number = train.trip, self.trains.index(train) + 1
+        self.together()
         if asyncio.get_running_loop().time() > self.watched:
             return await self.give_up("The camera stopped watching, so the trains were stopped. Keep this page in view.")
         here = {0} if trip.gate is None else {0, self.auto.points[trip.gate].number}
@@ -967,11 +984,21 @@ class Yard:
             return 2.5 * trip.lap + 160 if trip.lap else 1800
         if not due:
             return 1800
+        near = trip.last in trip.took and trip.gate is None and self.rival(train).trip.last == trip.after(trip.after(trip.last))
+        if near:  # the other one stands right behind the next point
+            return min(1.7 * due + 100, 1.3 * trip.took[trip.last] + 30)
         return (1.7 if trip.last in trip.took else 3) * due + 100  # it may be on its way into the other one
 
+    def together(self):
+        """The signals that any open page sees."""
+        self.eyes = {page: eye for page, eye in self.eyes.items() if eye[0] >= asyncio.get_running_loop().time()}
+        if self.eyes:
+            self.halts, self.greens = (set().union(*sets) for sets in list(zip(*self.eyes.values()))[1:])
+
     async def give_up(self, why):
+        self.problem = ""
         await self.stop_all()
-        self.problem = why
+        self.problem = self.problem or why  # a train that did not brake matters more
         return 0
 
     async def at(self, number, who):
@@ -1001,6 +1028,8 @@ class Yard:
                 return await self.arrive(train, number)
             if size > 2 and steps == size - 1 and trip.passes == 1 and trip.gone > 60:
                 return await self.give_up("The train drives against the arrow, so it was stopped.")
+            if who is not None and steps > 1 and trip.gone > (0.8 * due if due else 60):  # its colour is past a point that the camera missed, so the way ahead may not be free
+                return await self.give_up(f"Train {who + 1} did not reach {self.auto.points[trip.after(trip.last)].name or 'the next point'} in time, so it was stopped.")
 
     async def arrive(self, train, number):
         trip, point, me = train.trip, self.auto.points[number], self.trains.index(train)
@@ -1067,13 +1096,15 @@ class Yard:
                     await self.at(point, int(who[0]) - 1 if who else None)
             case ["watch", *signals]:
                 self.watched = asyncio.get_running_loop().time() + 3
+                page = signals.pop(0) if signals and signals[0].isdecimal() else ""
                 split = signals.index("go") if "go" in signals else len(signals)
-                self.halts, self.greens = ({int(n) for n in part[1:]} for part in (signals[:split], signals[split:]))
+                self.eyes[page] = self.watched, *({int(n) for n in part[1:]} for part in (signals[:split], signals[split:]))
+                self.together()
             case ["swap"]:
                 await self.stop_all()
                 self.trains.reverse()
                 if KNOWN.exists():
-                    known = KNOWN.read_text().split()
+                    known = KNOWN.read_text(errors="replace").split()
                     if len(known) == 1:
                         known.append("none")
                     KNOWN.write_text("\n".join(reversed(known)) + "\n")
@@ -1081,6 +1112,8 @@ class Yard:
                 train = self.trains[int(number) - 1]
                 if not train:
                     raise ValueError(f"Train {number} is not connected.")
+                if train.trip and self.auto.shared and self.rival(train) and rest[:1] not in (["light"], ["here"]):
+                    await self.stop_all()  # Automatic keeps two trains on one track apart only while it drives both
                 match rest:
                     case ["s"]:
                         await train.stop()
@@ -1088,8 +1121,9 @@ class Yard:
                         train.here()
                     case ["light", mode] if mode in LIGHTS:
                         train.set_light(mode)
-                    case [speed] if speed.lstrip("-").isdecimal() and abs(int(speed)) <= 100:
-                        train.on_track = False
+                    case [speed, *only] if speed.lstrip("-").isdecimal() and abs(int(speed)) <= 100 and only in ([], ["watched"]):
+                        train.on_track, train.tended = False, bool(only)
+                        self.watched = max(self.watched, asyncio.get_running_loop().time() + 3)
                         train.glide(int(speed))
                     case _:
                         raise ValueError(f"Not understood: {text}")
@@ -1100,7 +1134,7 @@ class Yard:
 
     def status(self):
         return {
-            "problem": self.problem,
+            "problem": self.problem, "finished": self.finished,
             "trains": [t and {
                 "speed": t.speed, "battery": t.battery, "light": t.light if t.light_port is not None else None,
                 "waiting": t.waiting, "share": t.share, "dwell": t.dwell if t.run and t.dwell > 0 else None, "place": t.place if (t.run or t.goal == 0 and t.on_track) and "length" in t.settings else None,
@@ -1346,6 +1380,12 @@ async def check_auto():
                 before = list(truth)
                 yard, log = await ride(station.replace("stop 5", "stop 5" + rule), starts, truth, speeds, 300, crash=0.1)
                 assert not yard.problem and min(a - b for a, b in zip(truth, before)) > 4, (rule, speeds, truth, yard.problem)
+    # the camera misses one point, but its colour shows the train at the one after that: both stop before they can meet
+    for k in (0, 1):
+        for n in range(4):
+            for speeds in ([0.3, 0.12], [0.12, 0.3], [0.2, 0.2]):
+                yard, log = await ride(station, {0: 4, 1: 2}, [0.9, 0.4], speeds, 300, crash=0.05, blind=lambda t, train, point: t > 60 and (train, point) == (k, n))
+                assert "in time" in yard.problem and not any(t.speed for t in yard.trains), (k, n, speeds, yard.problem)
     # signals with two trains on one track: they stay apart, and both drive on afterwards
     for signal in (" stop 0", " stop 3", " stop 2 go 3", " go 0"):
         for speeds in ([0.3, 0.12], [0.12, 0.3]):
@@ -1363,6 +1403,143 @@ async def check_auto():
     assert "stopped watching" in yard.problem and not yard.trains[0].trip
 
 
+class Quick(asyncio.SelectorEventLoop):
+    """A clock that jumps to the next thing to do, so that minutes of driving take a moment."""
+    now = 0.0
+
+    def time(self):
+        return self.now
+
+    def _run_once(self):
+        if not self._ready and self._scheduled:
+            self.now = max(self.now, self._scheduled[0]._when)
+        super()._run_once()
+
+
+async def check_faults():
+    """Pretend hubs that fail: whatever happens, nothing keeps driving."""
+    class Hub:
+        def __init__(self, fails=lambda data: False):
+            self.power, self.fails, self.is_there = 0, fails, True
+
+        async def write_gatt_char(self, _, data):
+            if self.fails(data):
+                raise OSError("Bluetooth")
+            if data[2] == 0x81:
+                self.power = 0 if data[-1] == BRAKE else data[-1]
+
+        async def disconnect(self):
+            self.is_there = False
+
+    def yard_of(*hubs, places=(0.0, 0.5)):
+        yard = Yard()
+        yard.watched = math.inf
+        for k, hub in enumerate(hubs):
+            train = yard.trains[k] = Train(hub)
+            train.port, train.place, train.moved_at = 0, places[k], asyncio.get_running_loop().time()
+            train.settings = parse_settings("# lap at 40 took 12.5")
+        return yard, [asyncio.create_task(yard.drive_loop(train)) for train in yard.trains if train]
+
+    # one failed write of any kind: that train brakes and leaves, and the other one stops
+    broken = []
+    a, b = Hub(lambda data: broken and broken.pop()), Hub()
+    yard, _ = yard_of(a, b)
+    await yard.command("1 40")
+    await yard.command("2 40")
+    await asyncio.sleep(5)
+    assert a.power == b.power == 40
+    broken.append(1)
+    await yard.command("1 60")
+    await asyncio.sleep(5)
+    assert not a.power and not b.power and not a.is_there and yard.trains[0] is None and "lost its connection" in yard.problem, (a.power, b.power, yard.problem)
+
+    # a brake that fails once is sent again; one that keeps failing is told, not hidden behind another reason
+    for times, told in ((1, "why"), (99, "did not answer the brake")):
+        fails = [1] * times
+        a = Hub(lambda data: data[-1] == BRAKE and fails and fails.pop())
+        yard, jobs = yard_of(a)
+        a.power = yard.trains[0].speed = 50
+        await yard.give_up("why")
+        assert told in yard.problem and (times > 1 or not a.power), (times, yard.problem, a.power)
+        jobs[0].cancel()
+
+    # one loop: a train that rolls out after its program does not run into the one that stands there
+    for speed in (60, 80, 100, -80):
+        for gap in (0.1, 0.3):
+            a, b = Hub(), Hub()
+            yard, jobs = yard_of(a, b, places=(0.0, 0.5))
+            yard.gap, one = gap, yard.trains[0]
+            one.on_track = yard.trains[1].on_track = True
+            one.set_speed(speed)
+            one.glide(0)
+            await asyncio.sleep(20)
+            assert not one.speed and abs(one.place) < 0.45, (speed, gap, one.place)
+            for job in jobs:
+                job.cancel()
+
+    # while the camera looks for the track, the train stops when nobody watches any more; a lap test needs no camera
+    for word, drives in ((" watched", False), ("", True)):
+        a = Hub()
+        yard, jobs = yard_of(a)
+        yard.watched = 0
+        await yard.command("1 40" + word)
+        for _ in range(8):
+            await yard.command("watch 7")
+            await asyncio.sleep(1)
+        assert a.power == 40
+        await asyncio.sleep(5)
+        assert bool(a.power) == drives == (not yard.problem), (word, a.power, yard.problem)
+        jobs[0].cancel()
+
+    # two pages with a camera: a signal that only one of them sees counts, until that page is gone
+    yard = Yard()
+    await yard.command("watch 1 stop 0 go 2")
+    await yard.command("watch 2 stop 3")
+    assert (yard.halts, yard.greens) == ({0, 3}, {2})
+    await asyncio.sleep(2)
+    await yard.command("watch 2")
+    assert yard.halts == {0}
+    await asyncio.sleep(2)
+    await yard.command("watch 2")
+    assert not yard.halts and not yard.greens
+
+    # one Stop while the other train is already slowing down: both slow down, the second Stop brakes
+    a, b = Hub(), Hub()
+    yard, jobs = yard_of(a, b)
+    await yard.command("1 80")
+    await yard.command("2 80")
+    await asyncio.sleep(9)
+    yard.trains[0].glide(0)
+    await yard.command("s")
+    assert yard.trains[1].speed == 80 and yard.trains[1].goal == 0
+    await yard.command("s")
+    assert not yard.trains[1].speed and not b.power
+
+    # Automatic with two trains on one track: a command for one of them stops both, and one that is lost at the start is told
+    global AUTO
+    real, AUTO = AUTO, type("Text", (), {"exists": lambda: True, "read_text": lambda: "point at 0.1\npoint at 0.4\npoint at 0.7"})
+    try:
+        for command in ("1 s", "1 40"):
+            await yard.command("auto 1@1 2@2")
+            yard.watched = math.inf
+            await asyncio.sleep(3)
+            await yard.command(command)
+            assert not yard.trains[1].trip and not yard.trains[1].speed, command
+        stop_all = yard.stop_all
+
+        async def lose():
+            await stop_all()
+            yard.trains[1] = None
+        yard.stop_all = lose
+        try:
+            await yard.command("auto 1@1 2@2")
+            raise AssertionError("a lost train must be told")
+        except ValueError as error:
+            assert "Train 2 is not connected" in str(error) and not yard.trains[0].trip
+    finally:
+        AUTO = real
+
+
 def check():
     assert power_message(0, 50).hex() == "0800810011510032"
     assert power_message(1, -100).hex() == "080081011151009c"
@@ -1373,7 +1550,7 @@ def check():
     )
     assert parse_program("stop for 1\nrepeat forever")[1] == math.inf
     assert parse_program("") == ([], 1)
-    for bad in ("run 127 for 1", "run 40 for 0", "run 40 for nan", "run 40", "light red", "repeat 0", "repeat 2\nstop for 1"):
+    for bad in ("run 127 for 1", "run 40 for 0", "run 40 for nan", "run 40 for 1e-300", "run 40", "light red", "repeat 0", "repeat 2\nstop for 1"):
         try:
             parse_program(bad)
         except ValueError:
@@ -1399,6 +1576,12 @@ def check():
     assert (one["drag"], one["length"]) == (0, 500)
     two = parse_settings("# lap at 40 took 15\n# lap at 60 took 9")
     assert round(two["drag"], 6) == 10 and round(two["length"], 6) == 450
+    for bad in ("lap at 40 took 0", "lap at 0 took 5", "lap at 40 took -3", "lap at 40 took nan", "lap at 40 took 9\n# lap length 0", "starts inf"):
+        try:
+            parse_settings(f"# {bad}")
+        except ValueError:
+            continue
+        raise AssertionError(f"{bad!r} must be rejected")
     three = Train(None)  # the real train is not a straight line
     three.settings = parse_settings("# lap at 60 took 5\n# lap at 20 took 25\n# lap at 40 took 8")
     assert [round(1 / three.rate(p), 6) for p in (20, 40, 60, -40)] == [25, 8, 5, -8]
@@ -1512,6 +1695,8 @@ def check():
                 assert waited and all(abs(t.place) > 8 for t in yard.trains), (clear, speeds, waited, [t.place for t in yard.trains])
 
     asyncio.run(trains())
+    with asyncio.Runner(loop_factory=Quick) as quick:
+        quick.run(check_faults())
     print("Self-check passed")
 
 

@@ -138,10 +138,11 @@ Check the code without a train:
 ```bash
 uv run train.py --check
 uv run controller.py --check
+node tests/page.js
 uv run tests/start.py
 ```
 
-The last one starts the whole app with a pretend train. GitHub runs all three on a Mac and on Windows after every change.
+The last one starts the whole app with a pretend train. The page check needs [Node.js](https://nodejs.org/). GitHub runs all four on a Mac and on Windows after every change.
 
 **A new language:** copy the `sl` block in `page/words.js`, give it the code of your language and translate the right-hand side. A missing text stays English, and the browser console names it.
 
@@ -155,6 +156,6 @@ Issues and pull requests are welcome. Good next steps: Linux, other hubs, more t
 
 ## License
 
-Free and open source, for everyone: use it, change it and share it. The terms are the [MIT License](LICENSE). The recordings in `sounds/` keep their own licenses (CC0, CC BY 3.0 and CC BY 4.0); see [credits](CREDITS.md).
+Free and open source, for everyone: use it, change it and share it. The terms are the [MIT License](LICENSE). The recordings in `sounds/` keep their own licenses (public domain, CC0, CC BY 3.0 and CC BY 4.0); see [credits](CREDITS.md).
 
 This is made by a fan, for playing. No toy maker made, sponsors or endorses it.

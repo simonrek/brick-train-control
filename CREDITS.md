@@ -45,5 +45,6 @@ Everything in this project that somebody else made, and the tools it was made wi
 - [Claude Code](https://claude.com/claude-code), which wrote the code and drew the pictures
 - [FFmpeg](https://ffmpeg.org/), for cutting the sounds
 - [Node.js](https://nodejs.org/) and [Google Chrome](https://www.google.com/chrome/), for testing the page
+- [Node.js](https://nodejs.org/), for testing the page without a browser, MIT
 - [GitHub Actions](https://github.com/features/actions) and [checkout](https://github.com/actions/checkout), MIT, for testing on a Mac and on Windows
 - The description of the hub's Bluetooth protocol that its maker published

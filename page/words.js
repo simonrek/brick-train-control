@@ -635,6 +635,7 @@ const WORDS = {
     "The train did not answer. Use its green button if it is still moving.": "Vlak se ni odzval. Če se še premika, uporabi njegov zeleni gumb.",
     "A hub connected, but it has no train motor plugged in.": "Vlak se je povezal, vendar motor ni priključen.",
     "Train {} lost its connection, so the other train was stopped.": "Vlak {} je izgubil povezavo, zato je bil drugi vlak ustavljen.",
+    "The measured laps in this program are not right. Measure them again.": "Izmerjeni krogi v tem programu niso pravi. Izmeri jih znova.",
     "Train {} is not connected.": "Vlak {} ni povezan.",
     "There is no point on the track yet.": "Na progi še ni nobene točke.",
     "The point behind train {} is not on its track.": "Točka za vlakom {} ni na njegovi progi.",

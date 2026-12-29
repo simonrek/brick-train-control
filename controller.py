@@ -23,10 +23,10 @@ PROGRAMS = {"/program/1": HERE / "program.txt", "/program/2": HERE / "program2.t
 FILES = PROGRAMS | {"/track": HERE / "track.txt", "/auto": HERE / "auto.txt"}
 SETTINGS = HERE / "settings.json"
 SETUPS = HERE / "setups"
-NAME = re.compile(r"\w[\w -]{0,39}")
+NAME = re.compile(r"(?!(con|prn|aux|nul|(com|lpt)\d) *$)\w[\w -]{0,39}", re.I)  # Windows keeps those few names for itself
 BEFORE = "-before"  # what you had before you opened a setup; no name of your own can start with "-"
 LOCK = threading.Lock()
-COMMAND = re.compile(r"play|s|swap|[12] (s|here|\d{1,3}|light (on|dim|blink|off))|auto( [12]@\d{1,2}){1,2}|points|at \d{1,2}( [12])?|watch( stop( \d{1,2})+)?( go( \d{1,2})+)?|sound [\w -]{1,60}")
+COMMAND = re.compile(r"play|s|swap|[12] (s|here|\d{1,3}( watched)?|light (on|dim|blink|off))|auto( [12]@\d{1,2}){1,2}|points|at \d{1,2}( [12])?|watch( \d{1,9})?( stop( \d{1,2})+)?( go( \d{1,2})+)?|sound [^\x00-\x1f\x7f-\x9f\u2028\u2029]{1,60}")
 AUDIO = {".wav", ".mp3", ".m4a", ".aac", ".aif", ".aiff", ".flac"}
 # The browser itself then refuses to send anything from the page to another address, or to show it inside another website.
 POLICY = ("default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; worker-src blob:; connect-src 'self'; img-src data:; "
@@ -50,6 +50,11 @@ def send(data):
         os.close(pipe)
 
 
+def read(path, missing=""):
+    """A file from an editor with another encoding must not stop the page."""
+    return path.read_text(errors="replace") if path.exists() else missing
+
+
 def settings():
     try:
         found = json.loads(SETTINGS.read_text())
@@ -61,7 +66,7 @@ def settings():
 def keep(change):
     if not isinstance(change, dict) or not all(isinstance(v, str) and len(k) < 20 and len(v) < 80 for k, v in change.items()):
         raise ValueError("settings are short texts")
-    SETTINGS.write_text(json.dumps(settings() | change, ensure_ascii=False, indent=1))
+    SETTINGS.write_bytes(json.dumps(settings() | change, ensure_ascii=False, indent=1).encode())
 
 
 def setup(does, name):
@@ -69,8 +74,8 @@ def setup(does, name):
     def store(name):
         now = settings()
         SETUPS.mkdir(exist_ok=True)
-        (SETUPS / f"{name}.json").write_text(json.dumps({"files": {p.name: p.read_text() if p.exists() else None for p in FILES.values()},
-                                                         "settings": {k: now[k] for k in ("mode", "view", "setup") if k in now}}, ensure_ascii=False, indent=1))
+        (SETUPS / f"{name}.json").write_bytes(json.dumps({"files": {p.name: read(p, None) for p in FILES.values()},
+                                                          "settings": {k: now[k] for k in ("mode", "view", "setup") if k in now}}, ensure_ascii=False, indent=1).encode())
     if does == "delete":
         (SETUPS / f"{name}.json").unlink()
     elif does == "save":
@@ -102,10 +107,11 @@ def status():
         now = latest() | {"running": True}
     except (OSError, ValueError):
         now = {"running": False, "problem": "", "trains": [None, None]}
-    return now | {"programs": [path.read_text() if path.exists() else "" for path in PROGRAMS.values()],
-                  **{name: FILES[f"/{name}"].read_text() if FILES[f"/{name}"].exists() else "" for name in ("track", "auto")},
-                  "settings": settings(), "setups": sorted((p.stem for p in SETUPS.glob("*.json") if NAME.fullmatch(p.stem)), key=str.casefold), "before": (SETUPS / f"{BEFORE}.json").exists(),
-                  "sounds": sorted(p.stem for p in (HERE / "sounds").glob("*") if p.suffix.lower() in AUDIO)}
+    with LOCK:  # not while a file is half written
+        return now | {"programs": [read(FILES[path]) for path in PROGRAMS],
+                      **{name: read(FILES[f"/{name}"]) for name in ("track", "auto")},
+                      "settings": settings(), "setups": sorted((p.stem for p in SETUPS.glob("*.json") if NAME.fullmatch(p.stem)), key=str.casefold), "before": (SETUPS / f"{BEFORE}.json").exists(),
+                      "sounds": sorted(p.stem for p in (HERE / "sounds").glob("*") if p.suffix.lower() in AUDIO)}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -116,8 +122,9 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", POLICY)
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.end_headers()
-        self.wfile.write(body)
+        with suppress(ConnectionError):  # the page was closed or loaded again meanwhile
+            self.end_headers()
+            self.wfile.write(body)
 
     def local(self):
         """Other websites must not be able to drive the trains through this browser."""
@@ -137,7 +144,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(404)
 
     def do_POST(self):
-        length = int(self.headers.get("Content-Length") or 0)
+        length = self.headers.get("Content-Length") or "0"
+        length = int(length) if length.isdecimal() else -1
         if not self.local() or self.headers.get("X-Train") != "1" or not 0 <= length <= 20000:
             return self.reply(403)
         body = self.rfile.read(length)
@@ -158,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(404)
         except FileNotFoundError:
             return self.reply(404)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (OSError, ValueError, KeyError, TypeError, RecursionError):
             return self.reply(503)
         self.reply(204)
 
@@ -190,6 +198,16 @@ def check():
             assert False
         except KeyError:
             assert first.read_text() == "run 90 for 1"
+        try:
+            keep({"lang": "\ud800"})
+            assert False
+        except ValueError:
+            assert settings()["lang"] == "sl"  # what was there stays
+        first.write_bytes("run 40 for 3 # Železnica".encode("cp1250"))
+        assert status()["programs"][0].startswith("run 40 for 3 # ")
+        for name in ("Nathan's horn (1)", "v1.2 žaba", "z\u030caba"):
+            assert COMMAND.fullmatch(f"sound {name}"), name
+        assert not COMMAND.fullmatch("sound bell\nq") and not NAME.fullmatch("con") and NAME.fullmatch("Contra")
         assert not NAME.fullmatch("../x") and not NAME.fullmatch(BEFORE) and not NAME.fullmatch("a.b")
     print("Self-check passed")
 
@@ -205,7 +223,7 @@ def windows():
         server = ThreadingHTTPServer(("127.0.0.1", PORT), Handler)
     except OSError:
         webbrowser.open(address)
-        return print("The app is already running, in another window.")
+        return print(f"The app is already running, in another window. If it is not, another program uses port {PORT}.")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)  # stay awake: a sleeping computer would leave the train running on its own
     print(f"The page is {address}\nKeep this window open while you play. To finish, close it: the trains brake.\n")

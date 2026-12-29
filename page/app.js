@@ -117,16 +117,25 @@ function use(k) {
 }
 function on(k, work) { const was = cur; use(k); try { return work(); } finally { use(was); } }
 let saving = Promise.resolve(), stops = 0, stoppedAt = -1e9, sendError = "", changedWhilePlaying = false;
+/* One change after the other. When one fails, the page soon shows what is stored again, and Play works with that. */
+function store(work) {
+  const mine = saving = saving.catch(() => {}).then(work);
+  mine.then(() => { sendError = ""; }, () => {
+    sendError = T("Your last change was not saved.");
+    setTimeout(() => { if (saving === mine) saving = Promise.resolve(); }, 1500);
+  });
+}
 let all = { running: false, trains: [null, null] }, now = {}, seenAt = 0, drag = null;
 const playing = () => all.trains.some(t => t?.step != null || t?.auto);
 const automatic = () => document.body.classList.contains("auto");
 
 // program.txt and program2.txt are the shared format: Claude can write them, this page shows and edits them.
+const plain = line => line.replace(/(?<=\S.*)#.*/, "").replace(/\s+/g, " ").trim();  // without a remark behind it, as train.py reads it
 function parse(text) {
   steps = []; repeat = 1; laps = []; lapLength = null;
   start = cur / 2; gap = .3; loss = 0; load = "empty"; kept = {}; byTime = false;
   let light = "on", sound = "";
-  for (const line of text.toLowerCase().split("\n")) {
+  for (const line of text.toLowerCase().split("\n").map(plain)) {
     let m;
     const known = steps.length;
     if (m = line.match(/^\s*(?:ac|de)celerate to (-?\d+) over ([\d.]+)/)) steps.push({ kind: "ramp", speed: +m[1], seconds: +m[2] });
@@ -140,11 +149,11 @@ function parse(text) {
     else if (m = line.match(/^# load (\w+)/)) load = m[1];
     else if (m = line.match(/^# kept (\w+) (?:lap at (\d+) took|(lap length)|starting loses) (-?[\d.]+)/)) {
       const one = kept[m[1]] ??= { laps: [], lapLength: null, loss: 0 };
-      if (m[2]) one.laps.push({ speed: +m[2], seconds: +m[4] }); else if (m[3]) one.lapLength = +m[4]; else one.loss = +m[4];
+      if (m[2]) { if (+m[4] > 0) one.laps.push({ speed: +m[2], seconds: +m[4] }); } else if (m[3]) one.lapLength = +m[4] || null; else one.loss = +m[4] || 0;
     }
     else if (m = line.match(/^# starting loses (-?[\d.]+)/)) loss = +m[1];
-    else if (m = line.match(/^# lap at (\d+) took ([\d.]+)/)) laps.push({ speed: +m[1], seconds: +m[2] });
-    else if (m = line.match(/^# lap length ([\d.]+)/)) lapLength = +m[1];
+    else if (m = line.match(/^# lap at (\d+) took ([\d.]+)/)) { if (+m[2] > 0) laps.push({ speed: +m[1], seconds: +m[2] }); }
+    else if (m = line.match(/^# lap length ([\d.]+)/)) lapLength = +m[1] || null;
     else if (m = line.match(/^\s*repeat (\d+|forever)/)) repeat = m[1] === "forever" ? Infinity : +m[1];
     for (const step of steps.slice(known)) { step.light = light; step.sound = sound; sound = ""; }
   }
@@ -176,12 +185,11 @@ async function post(path, body) {
 function save(undoing) {
   if (toText() === saved) return;
   if (!undoing && saved !== null) history.push(saved);
-  $("undo").disabled = !history.length;
+  canUndo();
   lastEdit = Date.now();
   changedWhilePlaying = playing();
   const text = saved = toText(), path = `/program/${cur + 1}`;
-  saving = saving.catch(() => {}).then(() => post(path, text));
-  saving.then(() => { sendError = ""; }, () => { sendError = T("Your last change was not saved."); });
+  store(() => post(path, text));
 }
 
 const link = () => steps.forEach((s, i) => { s.light ??= steps[i - 1]?.light ?? "on"; });
@@ -267,6 +275,7 @@ function simulate(most, rounds = repeat, c = calibration()) {
     const way = Math.sign(want), was = held, moved = (at - from) * way, old = from;
     let power = want;
     from = at; held = false; share = 1;
+    if (left && nearby(at, left.at) > 2 * ZONE) left = null;  // the only house stops it in the next lap too
     if (Math.abs(want) >= .5) {
       if (dwell > 0) { dwell -= .1; held = true; share = limit = power = 0; }
       else {
@@ -307,7 +316,7 @@ function simulate(most, rounds = repeat, c = calibration()) {
 /* How many laps a round is, once it is going: the second one, because the first starts from standstill. */
 function roundLaps() {
   const total = startOf(steps.length), run = simulate(36000, 2);
-  if (!run) return 0;
+  if (!run || run.clock.at(-1) < 2 * total - 1e-6) return 0;  // no lap time, or longer than an hour
   const j = run.clock.findIndex(t => t >= total - 1e-6), was = run.clock[j - 1], part = (total - was) / (run.clock[j] - was || 1);
   return Math.abs(run.place.at(-1) - run.place[j - 1] - (run.place[j] - run.place[j - 1]) * part);
 }
@@ -317,6 +326,7 @@ function fitRound() {
   const goal = Math.max(1, Math.round(roundLaps()));
   for (let n = 0; n < 8; n++) {
     const by = goal / roundLaps();
+    if (by === Infinity) break;
     for (const s of steps) if (s.kind !== "stop") s.seconds = +Math.max(.5, Math.min(3600, s.seconds * by)).toFixed(3);
   }
 }
@@ -397,7 +407,7 @@ function drawHills() {
     zones += `<rect data-zone="${i}" x="${x}" y="0" width="${end - x}" height="${HEIGHT}" fill="#fff" fill-opacity="${i === open ? .38 : 0}"/>`;
     handles += `<g class="handle" data-handle="${i}"><circle cx="${end}" cy="${y(s.speed)}" r="22" fill="transparent"/>
       <circle cx="${end}" cy="${y(s.speed)}" r="${i + 1 === open ? 13 : i + 1 < steps.length ? 11 : 8}" fill="${i + 1 === open ? "#ffc629" : i + 1 < steps.length ? "#fff" : "#14303d"}" stroke="${i + 1 < steps.length ? "#14303d" : "#fff"}" stroke-width="2.5"/>${i + 1 < steps.length ? `<text x="${end}" y="${y(s.speed) + 4.5}" pointer-events="none" style="font-size:13px;font-weight:700">${i + 2}</text>` : ""}</g>`;
-    if (s.sound) notes += `<text x="${x}" y="${y(before(i)) + (before(i) < 0 ? 32 : -22)}" class="tag">♪ ${soundName(s.sound)}</text>`;
+    if (s.sound) notes += `<text x="${x}" y="${y(before(i)) + (before(i) < 0 ? 32 : -22)}" class="tag">♪ ${safe(soundName(s.sound))}</text>`;
   });
   line += ride(x0);
   if (steps.length && repeat !== Infinity) line += `L${across(startOf(steps.length)) + Math.abs(steps.at(-1).speed) / PACE * scale} ${y(0)}`;  // after the last step it stops by itself
@@ -585,7 +595,7 @@ const trackText = () => (layout !== "1" ? `tracks ${layout}\n` : "") + (track.so
   + track.map(p => p.kind === "cross" ? `cross at ${p.at} and ${p.other}\n` : `${p.kind}${p.on ? " on 2" : ""} at ${p.at} ${p.kind === "station" ? `stop ${p.value} ` : p.kind === "crossing" ? `speed ${p.value} ` : ""}sound ${p.sound || "off"}\n`).join("") + (running ? `# running ${running}\n` : "");
 function parseTrack(text) {
   track = [];
-  for (const line of text.split("\n")) {
+  for (const line of text.split("\n").map(plain)) {
     let m;
     if (m = line.match(/^\s*(station|crossing|signal)(?: on ([12]))? at ([\d.]+)(?: (?:stop|speed) ([\d.]+))? sound (.+?)(?: say .+)?\s*$/i))
       track.push({ kind: m[1].toLowerCase(), on: m[2] === "2" ? 1 : 0, at: +m[3], value: +(m[4] ?? 0), sound: m[5].toLowerCase() === "off" ? "" : m[5].toLowerCase() });
@@ -603,8 +613,7 @@ function saveTrack(undoing, driving = true) {
   trackSaved = text;
   trackEdit = Date.now();
   if (driving) changedWhilePlaying = playing();
-  saving = saving.catch(() => {}).then(() => post("/track", text));
-  saving.then(() => { sendError = ""; }, () => { sendError = T("Your last change was not saved."); });
+  store(() => post("/track", text));
   draw();
 }
 const NEW = { station: { value: 5, get sound() { return xmas() ? "santa" : "whistle"; } }, crossing: { value: 30, sound: "bell" }, signal: { value: 0, sound: "horn" } };
@@ -680,7 +689,7 @@ $("about").onclick = event => { if (event.target === $("about")) $("about").clos
 /* CREDITS.md is the one list of what is used here. */
 $("credits").ontoggle = async () => {
   const box = $("credits").lastElementChild;
-  if (box.innerHTML) return;
+  if (box.children.length) return;
   try {
     const text = await (await fetch("/credits")).text(), linked = line => safe(line).replace(/\[([^\]]+)\]\((https:[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
     box.innerHTML = text.split("\n").map(line => line.startsWith("## ") ? `<h3>${safe(line.slice(3))}</h3>` : line.startsWith("- ") ? `<p>${linked(line.slice(2))}</p>` : "").join("");
@@ -762,7 +771,7 @@ function drawLoop() {
           <text style="font-size:14px;font-weight:600;text-anchor:${up ? "start" : "end"}">${quiet ? "" : [0, 1].map(k => `<tspan x="${x + (up ? 28 : -28)}" y="${y + (up ? -46 : 62) + k * 18}">${T`Train ${k + 1} ${timeText(p, k ? "other" : "at").toLowerCase()}`}</tspan>`).join("")}</text></g>`;
       }
       const k = loopOf(p.on ?? 0), at = onLoop(p.at, 0, k), side = aside(p.at, p.kind, k), inner = onLoop(p.at, side.text, k), upright = Math.abs(at.dy) > Math.abs(at.dx), toRight = inner.x > at.x, above = inner.y < at.y;
-      const lines = [timeText(p, "at"), ...(p.kind === "signal" ? [] : [p.kind === "station" ? T`Stop ${p.value} s` : T`Slow to ${p.value}`]), p.sound ? `♪ ${soundName(p.sound)}` : T("No sound")];
+      const lines = [timeText(p, "at"), ...(p.kind === "signal" ? [] : [p.kind === "station" ? T`Stop ${p.value} s` : T`Slow to ${p.value}`]), p.sound ? `♪ ${safe(soundName(p.sound))}` : T("No sound")];
       if (height < 500 && lines.length > 2) lines.splice(0, lines.length, `${lines[0]}, ${lines[1].toLowerCase()}`, lines.slice(2).map((l, n) => n ? l.toLowerCase() : l).join(", "));
       const from = inner.y + 5 - (upright ? (lines.length - 1) * 9 : above ? (lines.length - 1) * 18 + 4 : -14);
       const label = lines.map((l, n) => `<tspan x="${inner.x}" dy="${n ? 18 : 0}">${l}</tspan>`).join("");
@@ -811,6 +820,7 @@ $("loop").onpointerdown = event => {
     if (toy.dataset.toot) say(`sound ${toy.dataset.toot === "0" ? "whistle" : "horn"}`);
     return;
   }
+  if (event.button) return;
   const hit = event.target.closest("[data-spot]");
   $("loopghost").innerHTML = "";
   spotDrag = hit ? { i: +hit.dataset.spot } : { x: event.clientX, y: event.clientY };
@@ -861,7 +871,7 @@ function drawPlaces() {
   // on a wide screen the settings sit in the middle of the loop, next to what they change
   $("layout").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.layout === layout));
   $("places").innerHTML = track.map((p, i) => !shown(p) ? "" : `<li class="${i === picked ? "open" : ""}" data-i="${i}">
-      <button class="step" data-act="open" aria-expanded="${i === picked}"><svg viewBox="-28 -27 56 54">${sign(p)}</svg><span class="name">${placeName(p)}</span><span class="extra">${p.kind === "cross" ? "" : [p.kind === "station" ? T`stop ${p.value} s` : p.kind === "crossing" ? T`slow to ${p.value}` : "", p.sound ? `♪ ${soundName(p.sound)}` : T("no sound")].filter(Boolean).join(", ")}</span><span>${p.kind === "cross" ? T`${timeText(p, "at")} and ${timeOf(p, "other")}` : timeText(p, "at")}</span></button>
+      <button class="step" data-act="open" aria-expanded="${i === picked}"><svg viewBox="-28 -27 56 54">${sign(p)}</svg><span class="name">${placeName(p)}</span><span class="extra">${p.kind === "cross" ? "" : [p.kind === "station" ? T`stop ${p.value} s` : p.kind === "crossing" ? T`slow to ${p.value}` : "", p.sound ? `♪ ${safe(soundName(p.sound))}` : T("no sound")].filter(Boolean).join(", ")}</span><span>${p.kind === "cross" ? T`${timeText(p, "at")} and ${timeOf(p, "other")}` : timeText(p, "at")}</span></button>
       ${i === picked && !roomy.matches ? placeEditor(p) : ""}</li>`).join("");
   $("card").innerHTML = roomy.matches && track[picked] && shown(track[picked]) ? `<div data-i="${picked}">${placeEditor(track[picked])}</div>` : "";
   $("cheering").innerHTML = [["no", T("No sound"), "🔇"], ["yes", T("Cheer"), "🎉"]].map(([id, name, emo]) => `<button data-cheer="${id}" data-emo="${emo}" aria-pressed="${cheering === (id === "yes")}">${name}</button>`).join("");
@@ -1073,7 +1083,7 @@ function setXmas(merry) {
   drawHeaven(); drawSongs(); draw();
 }
 $("xmas").onclick = () => { setXmas(!xmas()); keep("xmas", xmas() ? "yes" : "no"); if (xmas() && song) startMusic(); };
-$("toys").onclick = event => { const toy = event.target.closest("[data-toy]"); if (toy) say(toy.dataset.toy === "santa" ? `sound ${SANTAS[santa++ % 3]}` : toy.dataset.toy); };
+$("toys").onclick = event => { const toy = event.target.closest("[data-toy]"); if (toy) say(toy.dataset.toy === "santa" ? `sound ${SANTAS[santa++ % SANTAS.length]}` : toy.dataset.toy); };
 const SANTAS = ["santa", "santa two"];  // a different laugh each time
 let santa = 0;
 
@@ -1122,6 +1132,7 @@ function addAt({ i, part, rest, speed }) {
 }
 let press = null;
 hills.onpointerdown = event => {
+  if (event.button) return;
   const handle = event.target.closest("[data-handle]"), flag = event.target.closest("[data-flag]");
   $("ghost").innerHTML = "";
   if (handle) {
@@ -1138,7 +1149,7 @@ hills.onpointermove = event => {
   if (drag?.flag) {
     const c = calibration(), path = lapsDriven(courses[cur]), t = drag.t + (event.clientX - drag.x) / big / scale;
     const length = c.length * (path.find(p => p.t >= t) ?? path.at(-1)).at / drag.flag;
-    if (t > .5 && length > 0) { lapLength = +length.toFixed(1); draw(); }
+    if (t > .5 && length > 0) { lapLength = +Math.max(SLOWEST, length).toFixed(1); draw(); }
   } else if (drag) {
     if (!drag.moved && Math.hypot(event.clientX - drag.x, event.clientY - drag.y) < 4) return;
     drag.moved = true;
@@ -1231,7 +1242,7 @@ function tellPilot() {
     else if (bending) { text = T("Drag the yellow track over yours."); go = [T("It fits"), () => { yard.placed = true; bend(false); saveYard(); }]; }
     else if (lacks) [text, ...go] = lacks;
     else text = heardFrom(all.problem) || (drivers().length > 1 ? T("Ready. Press Play.") : T("Ready. The train may stand anywhere on the track. Press Play."));
-    if (!tracing && painting == null && !placed() && all.trains.some(t => t?.auto?.turned)) { text = T("The train drives the other way round than the arrows. Its points work all the same."); go = [T("Turn the arrows"), () => $("turn").click()]; }
+    if (!tracing && painting == null && !placed() && all.trains.some(t => t?.auto?.turned)) { text = T("The train drives the other way round than the arrows. Its points work all the same."); go = [T("Turn the arrows"), () => turnTrack(trackOf(all.trains.findIndex(t => t?.auto?.turned)))]; }
     if (go && !go[0]) go = null;
     const a = all.trains[cur]?.auto, took = yard.points.filter(p => !yard.own || p.loop === cur).map(p => a?.times[p.n] ?? lapTimes[cur][p.n]);
     if (took.length && took.every(Boolean)) { const s = took.reduce((x, y) => x + y); count = longOf(cur) ? T`Last lap ${s.toFixed(1)} s without stops, ${kmh(longOf(cur) / s).toFixed(1)} km/h.` : T`Last lap ${s.toFixed(1)} s without stops.`; }
@@ -1284,13 +1295,14 @@ $("lamp").onclick = event => { const l = event.target.dataset.light; if (l) say(
   if (lapStage) stop();
   use(k);
   $("lapnote").textContent = "";
-  $("undo").disabled = !history.length;
-  show(); draw();
+  canUndo();
+  show(); draw(); drawYard();
 }; });
+function canUndo() { $("undo").disabled = !(automatic() ? yardHistory : view() === "loop" ? trackHistory : history).length; }
 $("undo").onclick = () => {
   if (automatic()) undoYard();
-  else if (view() === "loop") { parseTrack(trackHistory.pop()); saveTrack(true); }
-  else { parse(history.pop()); draw(); save(true); }
+  else if (view() === "loop") { if (trackHistory.length) { parseTrack(trackHistory.pop()); saveTrack(true); } }
+  else if (history.length) { parse(history.pop()); draw(); save(true); }
 };
 new ResizeObserver(() => { if (hills.clientWidth) drawHills(); }).observe(hills);
 
@@ -1306,22 +1318,39 @@ function stepper(name, label, value, by) {
 /* An emoji for each sound. A sound of your own gets a note. */
 const EMOJI = { whistle: "🚂", "long whistle": "🚂", "steam start": "💨", horn: "📯", "air horn": "📯", bell: "🔔", chime: "🛎️", cheer: "🎉", santa: "🎅", "santa two": "🎅", "sleigh bells": "🛷" };
 const emoji = name => ` data-emo="${EMOJI[name] ?? "🎵"}"`;
-const chips = (label, chosen) => `<fieldset class="field full"><span>${label}</span><div class="chips"><button data-sound="" aria-pressed="${!chosen}">${T`No sound`}</button>${[...new Set([...(all.sounds ?? []), chosen].filter(Boolean))]
-  .map(n => `<button data-sound="${n}"${emoji(n)} aria-pressed="${n === chosen}">${soundName(n)}</button>`).join("")}</div></fieldset>`;
+const chips = (label, chosen) => `<fieldset class="field full"><span>${label}</span><div class="chips"><button data-sound="" aria-pressed="${!chosen}">${T`No sound`}</button>${[...new Set([...(all.sounds ?? []).map(n => n.toLowerCase()), chosen].filter(Boolean))]
+  .map(n => `<button data-sound="${safe(n)}"${emoji(n)} aria-pressed="${n === chosen}">${safe(soundName(n))}</button>`).join("")}</div></fieldset>`;
 const hear = name => { if (name && !playing()) say(`sound ${name}`); };
+/* Typing ends with the press on the next button. Drawing the lists again right then would take that button away before it is released, so that waits. */
+let pressed = false, typed = false;
+const waiting = new Set();
+document.addEventListener("pointerdown", event => { pressed = !!event.target.closest?.("button"); typed = false; }, true);
+document.addEventListener("change", () => { typed = pressed; }, true);
+document.addEventListener("click", () => { typed = false; }, true);
+for (const name of ["pointerup", "pointercancel"]) document.addEventListener(name, () => {
+  pressed = false;
+  setTimeout(() => { typed = false; const now = [...waiting]; waiting.clear(); for (const work of now) work(); });
+}, true);
+/* A list that is drawn again takes the keyboard focus away: this gives it back to the same button. */
+function refocus(boxes, work) {
+  const el = document.activeElement, box = boxes.find(b => b.contains(el)), row = el?.closest?.("[data-i]")?.dataset.i, { act, sound } = el?.dataset ?? {};
+  work();
+  if (!box || (act ?? sound) == null) return;
+  const same = act != null ? `[data-act="${act}"]` : `[data-sound="${CSS.escape(sound)}"]`;
+  (box.querySelector(`[data-i="${row}"] ${same}`) ?? box.querySelector(same))?.focus({ preventScroll: true });
+}
 function draw() {
+  if (typed) return void waiting.add(draw);
   link();
   const standing = !before(open >= 0 ? open + 1 : steps.length);
   document.querySelector("[data-add=down]").disabled = standing;
-  const focus = document.activeElement?.dataset?.act;
-  $("steps").innerHTML = steps.map((s, i) => `<li class="${i === open ? "open" : ""}" data-i="${i}">
-    <button class="step" data-act="open${i}" aria-expanded="${i === open}"><span class="number">${i + 1}</span>${icon(i)}<span class="name">${title(i)}</span><span class="extra">${[s.sound && soundName(s.sound).toLowerCase(), s.light !== (steps[i - 1]?.light ?? "on") ? T`light ${lampName(s.light).toLowerCase()}` : ""].filter(Boolean).join(", ")}</span><span>${T`${+s.seconds.toFixed(1)} s`}</span></button>
+  refocus([$("steps")], () => { $("steps").innerHTML = steps.map((s, i) => `<li class="${i === open ? "open" : ""}" data-i="${i}">
+    <button class="step" data-act="open${i}" aria-expanded="${i === open}"><span class="number">${i + 1}</span>${icon(i)}<span class="name">${title(i)}</span><span class="extra">${[s.sound && safe(soundName(s.sound).toLowerCase()), s.light !== (steps[i - 1]?.light ?? "on") ? T`light ${lampName(s.light).toLowerCase()}` : ""].filter(Boolean).join(", ")}</span><span>${T`${+s.seconds.toFixed(1)} s`}</span></button>
     ${i !== open ? "" : `<div class="edit">${s.kind === "stop" ? "" : stepper("speed", s.kind === "ramp" ? T("End speed") : T("Speed"), Math.abs(s.speed), 5)}${stepper("time", T("Seconds"), +s.seconds.toFixed(1), 1)}
       ${s.kind === "stop" ? "" : `<fieldset class="field"><span>${T`Direction`}</span><div class="pick"><button data-act="forward" aria-pressed="${s.speed >= 0}">${T`Forward`}</button><button data-act="backward" aria-pressed="${s.speed < 0}">${T`Backward`}</button></div></fieldset>`}
       <fieldset class="field"><span>${T`Light`}</span><div class="pick">${LIGHTS.map(l => `<button data-act="light ${l}" aria-pressed="${s.light === l}">${lampName(l)}</button>`).join("")}</div></fieldset>
       ${chips(T("Sound when this step starts"), s.sound)}
-      <div class="pick order"><button data-act="earlier" ${i ? "" : "disabled"}>${T`Earlier`}</button><button data-act="later" ${i < steps.length - 1 ? "" : "disabled"}>${T`Later`}</button><button data-act="remove" data-ic="bin">${T`Remove`}</button></div></div>`}</li>`).join("");
-  if (focus) document.querySelector(`[data-act="${focus}"]`)?.focus({ preventScroll: true });
+      <div class="pick order"><button data-act="earlier" ${i ? "" : "disabled"}>${T`Earlier`}</button><button data-act="later" ${i < steps.length - 1 ? "" : "disabled"}>${T`Later`}</button><button data-act="remove" data-ic="bin">${T`Remove`}</button></div></div>`}</li>`).join(""); });
   $("times").textContent = repeat === Infinity || repeat === 1 ? T("1 time") : T`${repeat} times`;
   $("times").setAttribute("aria-pressed", repeat !== Infinity);
   $("forever").setAttribute("aria-pressed", repeat === Infinity);
@@ -1338,14 +1367,14 @@ function draw() {
   $("hint").textContent = steps.length ? "" : onLoopView ? T`Train ${cur + 1} has no program yet. Build one under Program.` : T("Click the landscape to add your first step.");
   $("how").dataset.tip = onLoopView ? T("Click the track to add a STOP house. Click a sign to change it, drag it to move it, or press Backspace to delete it.")
     : `${T("Click the landscape to add a step; the train changes speed gently by itself. Drag a dot: up is faster, right is longer. Click a number and press Backspace to delete that step.")} ${calibration() ? T("If the train finishes a lap earlier or later than its yellow flag, drag the flag.") : T("Set the lap time to see where each lap ends.")}`;
-  $("undo").disabled = !(automatic() ? yardHistory : view() === "loop" ? trackHistory : history).length;
+  canUndo();
   drawHills();
   const weak = steps.findIndex(s => s.speed && Math.abs(s.speed) < SLOWEST);
   if (weak >= 0) $("lapinfo").textContent = T`Step ${weak + 1} is slower than ${SLOWEST}. The train may stall there, and then its place is lost.`;
   else if (track.some(p => meets(p, cur)) && !calibration()) $("lapinfo").textContent = T`Train ${cur + 1} will pass every sign until it has a lap time.`;
   else if (view() === "loop") $("lapinfo").textContent = layout === "1" && track.length && P[1 - cur].steps.length ? T("Both trains use these.") : "";
   drawLoop();
-  drawPlaces();
+  refocus([$("places"), $("card")], drawPlaces);
   drawLaps();
 }
 function removeStep(i) {
@@ -1421,17 +1450,18 @@ async function stop() {
   stoppedAt = performance.now();
   changedWhilePlaying = false;
   if (lapStage) lapTo(0, T("Lap timing cancelled."));
+  if (tracing) { tracing = null; drawYard(); }
   try { await post("/command", "s"); sendError = ""; }
   catch { sendError = T("Stop did not reach the trains. Use their green buttons."); }
 }
 $("stop").onclick = stop;
 document.addEventListener("keydown", event => {
   if (event.key === "Escape") return stop();
-  if (event.target.matches("input, select")) return;
+  if (event.target.matches("input, select") || event.target.closest("[popover]") || document.querySelector("dialog[open]")) return;
   if (event.key === " " && lapStage && event.target !== $("tap")) { event.preventDefault(); document.activeElement?.blur(); if (!event.repeat) $("tap").click(); return; }
   if (event.key === " " && watchFrom != null) { event.preventDefault(); document.activeElement?.blur(); if (!event.repeat) watchPress("watchnote", event.timeStamp); return; }
   if (event.key.toLowerCase() === "z" && (event.metaKey || event.ctrlKey) && !event.shiftKey) { event.preventDefault(); return $("undo").click(); }
-  if (event.key !== "Backspace" && event.key !== "Delete" || drag || spotDrag) return;
+  if (event.key !== "Backspace" && event.key !== "Delete" || event.repeat || drag || spotDrag) return;
   if (automatic()) removeBent() || removePoint();
   else if (view() === "loop") { if (track[picked] && shown(track[picked])) removePlace(picked); }
   else if (steps[open]) removeStep(open);
@@ -1500,6 +1530,7 @@ $("lap3").onclick = () => { lapKind = "all"; lapPlan = [30, 50, 60]; nextLap(tru
 $("lap1").onclick = () => { lapKind = "check"; lapPlan = [50]; nextLap(true); };
 /* More load makes a train slower by about the same amount at every speed, so one lap is enough to move all its times. */
 function shiftLaps(speed, seconds) {
+  seconds = Math.max(1, Math.min(600, seconds));
   const c = calibration(), more = 1 / seconds - c.rate(speed), by = Math.round(more / c.rate(speed) * 100);
   const timed = newestLaps().filter(l => l.speed !== speed).map(l => ({ speed: l.speed, seconds: +(1 / Math.max(c.rate(l.speed) * .3, c.rate(l.speed) + more)).toFixed(1) }));
   laps = [...timed, { speed, seconds: +seconds.toFixed(1) }].sort((a, b) => a.speed - b.speed);
@@ -1542,7 +1573,7 @@ const PICTURE = 1000, BITS = 24, eye = $("eye"), field = $("yard");
 const circle = (x, y, rx, ry) => Array.from({ length: 8 }, (_, i) => [x - rx * Math.sin(i * Math.PI / 4), y + ry * Math.cos(i * Math.PI / 4)]);
 const SHAPES = { oval: () => circle(.5, .5, .33, .33), corner: () => [[.5, .85], [.2, .82], [.15, .5], [.2, .18], [.4, .16], [.5, .42], [.8, .5], [.83, .8]], eight: () => [[.5, .5], [.3, .22], [.13, .5], [.3, .78], [.5, .5], [.7, .22], [.87, .5], [.7, .78]] };
 const FRESH = () => ({ shapes: [SHAPES.oval(), circle(.5, .5, .2, .2)], own: false, points: [], start: 40, colors: [[], []], cam: "", long: null, long2: null, pieces: [[], []], size: .05, need: .15, who: "both", placed: false, looks: {}, signs: [] });
-let yard = FRESH(), yardSaved = null, yardEdit = 0, yardHistory = [], chosen = null, bending = false, bent = -1, painting = null, placing = null, held = null, tracing = null, cam = null, camTrouble = "", behind = [null, null];
+let yard = FRESH(), yardSaved = null, yardEdit = 0, yardHistory = [], chosen = null, bending = false, bent = -1, painting = null, placing = null, held = null, tracing = null, cam = null, camTrouble = "", behind = [null, null], toldBehind = [false, false];  // told: chosen by hand, so the camera does not change it until the next drive
 const lapTimes = [{}, {}];  // seconds from each point to the next, kept after a stop
 const inside = (v, edge = .02) => Math.max(edge, Math.min(1 - edge, v)), ratio = () => eye.videoWidth / eye.videoHeight || 16 / 9;
 const placed = () => yard.signs.find(s => s.id === placing);  // the new signal that still needs its place in the picture
@@ -1584,6 +1615,7 @@ function parseYard(text) {
   for (const [, n, two, at, speed, stop, wait, light, only, turn, every, after, leaving, name, sound] of text.matchAll(/^point(?: (\d+))?( on 2)? at ([\d.]+)(?: speed (\d+))?(?: stop ([\d.]+))?(?: wait (\d+))?(?: light (on|dim|blink|off))?(?: only ([12]))?(?: pass ([1-9]) of ([1-9]))?(?: after (on|dim|blink|off))?(?: leaving (.+?))?(?: name "([^"]+)")?(?: sound (.+?))?(?: say .+)?$/gm))
     yard.points.push({ n: +(n ?? yard.points.length + 1), at: +at, loop: two ? 1 : 0, speed: speed ? +speed : null, stop: +(stop ?? 0), wait: wait ? +wait : null, light: light ?? "", only: only ? only - 1 : null, after: after ?? "", leaving: leaving ?? "", turn: +(turn ?? 1), every: +(every ?? 1), name: name ?? "", sound: sound ?? "" });
   for (const p of yard.points) p.wait = named(p.wait) ?? null;
+  behind = behind.map(n => named(n) ? n : null);
   yard.signs = yard.signs.slice(0, 8).map((s, i) => ({ id: i + 1, x: +s.x, y: +s.y, size: +s.size, need: +s.need, see: s.see === "color" && s.color ? "color" : "any", color: s.color ?? null, name: String(s.name ?? ""), does: s.does === "go" ? "go" : "stop", where: +s.where || 0 }));
   chosen = named(was) ?? yard.signs.find(s => s.id === sign) ?? null;
 }
@@ -1592,11 +1624,10 @@ function saveYard(undoing) {
   const text = yardText();
   if (text !== yardSaved) {
     if (!undoing && yardSaved !== null) yardHistory.push(yardSaved);
-    if (ringsOf(text) !== ringsOf(yardSaved)) { lapTimes[0] = {}; lapTimes[1] = {}; behind = [null, null]; }
+    if (ringsOf(text) !== ringsOf(yardSaved)) { lapTimes[0] = {}; lapTimes[1] = {}; behind = [null, null]; toldBehind = [false, false]; }
     yardSaved = text;
     yardEdit = Date.now();
-    saving = saving.catch(() => {}).then(() => post("/auto", text)).then(() => playing() ? post("/command", "points") : null);
-    saving.then(() => { sendError = ""; }, () => { sendError = T("Your last change was not saved."); });
+    store(() => post("/auto", text).then(() => playing() ? post("/command", "points") : null));
   }
   drawYard(); show();
 }
@@ -1645,7 +1676,7 @@ function countPiece(i, n) {
   yard.pieces = [0, 1].map(k => k === laying ? now : counts(k));
   setLong(laid(laying));
 }
-const setLong = cm => { yard[laying ? "long2" : "long"] = cm > 0 ? Math.min(99999, +cm.toFixed(1)) : null; saveYard(); };
+const setLong = cm => { yard[laying ? "long2" : "long"] = cm > 0 ? Math.min(99999, +cm.toFixed(1)) : null; saveYard(); drawPieces(); };
 $("piecelist").onclick = ({ target }) => { const { piece, by } = target.dataset; if (by) countPiece(+piece, counts(laying)[piece] + +by); };
 $("piecelist").onchange = ({ target }) => countPiece(+target.dataset.piece, +target.value);
 $("long").onchange = ({ target }) => setLong(+target.value);
@@ -1767,9 +1798,11 @@ function pointEditor(p) {
     <h3>${T`Camera at this point`}</h3>${eyeEditor(p)}
     <div class="pick order"><button data-act="remove" data-ic="bin">${T`Remove`}</button><button data-act="open">${T`Done`}</button></div></div>`;
 }
+const redrawYard = () => drawYard();
 /* Everything that changes only when you change something. */
 function drawYard(pictureOnly = false) {
   if (!automatic()) return;
+  if (typed) return void waiting.add(redrawYard);
   byOrder();
   const range = document.activeElement?.type === "range" && document.activeElement.closest("li") && document.activeElement.name, typing = document.activeElement?.name === "title" && document.activeElement.value, act = document.activeElement?.dataset?.act, tall = PICTURE / ratio();
   $("frame").style.setProperty("--ratio", ratio());
@@ -1807,7 +1840,7 @@ function drawYard(pictureOnly = false) {
   write($("trace"), all.trains[cur] ? T("Find it by driving") : T("Find it by watching"));
   const stops = yard.points.filter(p => p.stop).length, many = yard.points.length;
   write($("autosum"), [many > 1 ? T`${many} points` : many ? T("1 point") : T("No points yet"), stops > 1 ? T`${stops} stops` : stops && T("1 stop")].filter(Boolean).join(", "));
-  $("points").innerHTML = yard.points.map((p, i) => `<li class="${p === chosen ? "open" : ""}" data-i="${i}"><button class="step" data-act="open" aria-expanded="${p === chosen}"><svg class="number" viewBox="-14 -14 28 28" aria-hidden="true">${symbol(p)}</svg><span class="name">${safe(p.name || pointName(p))}</span><span class="extra">${[p.name && safe(pointName(p)), extras(p)].filter(Boolean).join(", ")}</span></button>${p === chosen ? pointEditor(p) : ""}<div class="way"></div></li>`).join("");
+  $("points").innerHTML = yard.points.map((p, i) => `<li class="${p === chosen ? "open" : ""}" data-i="${i}"><button class="step" data-act="open" aria-expanded="${p === chosen}"><svg class="number" viewBox="-14 -14 28 28" aria-hidden="true">${symbol(p)}</svg><span class="name">${safe(p.name || pointName(p))}</span><span class="extra">${[p.name && safe(pointName(p)), safe(extras(p))].filter(Boolean).join(", ")}</span></button>${p === chosen ? pointEditor(p) : ""}<div class="way"></div></li>`).join("");
   $("signs").innerHTML = yard.signs.map((s, i) => `<li class="${s === chosen ? "open" : ""} ${spotted[s.id]?.on ? "seen" : ""}" data-i="${i}"><button class="step" data-act="open" aria-expanded="${s === chosen}"><svg class="number" viewBox="-14 -14 28 28" aria-hidden="true">${signPicture(s)}</svg><span class="name">${safe(signName(s))}</span><span class="extra">${safe(signDoes(s))}</span></button>${s === chosen ? signEditor(s) : ""}</li>`).join("");
   const title = document.querySelector("[name=title]");
   if (title) {
@@ -1827,7 +1860,7 @@ function drawTrains() {
   const pair = all.trains.every(Boolean) || yard.own, ks = pair ? [0, 1] : [all.trains[1] ? 1 : 0], n = yard.points.length;
   $("drives").hidden = !all.trains.every(Boolean);
   $("drives").querySelectorAll("button").forEach(b => b.setAttribute("aria-pressed", b.dataset.drives === yard.who));
-  const near = yard.colors[0].some(a => yard.colors[1].some(b => unlike(...a, b) < 60));
+  const near = yard.colors[0].some(a => yard.colors[1].some(b => unlike(...a.slice(0, 3), b) < 60));
   write($("trainnote"), near ? T("Two of these colours look almost the same. Pick colours that only one of the trains has.") : "");
   const html = ks.map(k => `<div data-k="${k}"><span>${T`Train ${k + 1}`}</span>${yard.colors[k].map((c, i) => `<button class="color" data-color="${i}" style="background:rgb(${c.slice(0, 3).map(Number)})" data-tip="${T`Remove this colour`}" aria-label="${T`Remove colour ${i + 1} of train ${k + 1}`}">×</button>`).join("")}${yard.colors[k].length < 3 ? `<button data-paint aria-pressed="${painting === k}">${T`+ Colour`}</button>` : ""}
     ${together() && n > 1 ? `<select name="behind" aria-label="${T`Where train ${k + 1} stands now`}"><option value="">${T`Stands where?`}</option>${yard.points.map((p, i) => `<option value="${p.n}" ${behind[k] === p.n ? "selected" : ""}>${T`Between ${safe(called(p))} and ${safe(called(yard.points[(i + 1) % n]))}`}</option>`).join("")}</select>` : ""}</div>`).join("");
@@ -1850,7 +1883,7 @@ function drawPicture() {
   all.trains.forEach((t, k) => {
     const a = t?.auto;
     if (a) Object.assign(lapTimes[k], a.times);
-    if (a?.last != null) behind[k] = a.last;
+    if (a?.last != null) { behind[k] = a.last; toldBehind[k] = false; }
     const rest = !a && t && together() && behind[k] != null ? yard.points.indexOf(named(behind[k])) : -1;  // before Play: where you told that it stands
     const from = named(a?.last) ?? yard.points[rest], to = named(a?.next) ?? yard.points[(rest + 1) % yard.points.length];
     if (!from || !to || !a && rest < 0) return;
@@ -1888,6 +1921,7 @@ function missing() {
 }
 async function playAuto() {
   const count = stops;
+  tracing = null;
   bend(false);
   try {
     await saving;
@@ -2053,7 +2087,7 @@ $("points").onpointerleave = () => field.querySelectorAll("[data-point]").forEac
 $("points").onchange = $("signs").onchange = ({ target }) => {
   if (!chosen) return;
   else if (target.type === "range") saveYard();
-  else if (target.name === "title") { chosen.name = target.value.replace(/["#\x00-\x1f]/g, " ").trim(); saveYard(); }
+  else if (target.name === "title") { chosen.name = target.value.replace(/["#\x00-\x1f\x7f-\x9f\u2028\u2029]/g, " ").trim(); saveYard(); }
   else if (target.value !== "" && +target.value >= 0) setPoint(chosen, target.name, +target.value);
   else drawYard();
 };
@@ -2072,19 +2106,20 @@ $("auto").addEventListener("click", ({ target }) => {
   }
 });
 $("bend").onclick = () => bend(!bending);
-$("turn").onclick = () => {
-  const k = loopNow(), [first, ...rest] = yard.shapes[k];
+$("turn").onclick = () => turnTrack(loopNow());
+function turnTrack(k) {
+  const [first, ...rest] = yard.shapes[k];
   yard.shapes[k] = [first, ...rest.reverse()];
   for (const p of yard.points) if (p.loop === k) p.at = Math.min(.99999, wrap(1 - p.at));
   saveYard();
-};
+}
 $("autoundo").onclick = undoYard;
 $("paints").onclick = ({ target }) => {
   const k = +target.closest("[data-k]")?.dataset.k;
   if (target.dataset.color) { yard.colors[k].splice(target.dataset.color, 1); saveYard(); }
   else if (target.dataset.paint != null) { if (cam) { painting = painting === k ? null : k; bending = false; drawYard(); } else openCamera(); }
 };
-$("paints").onchange = ({ target }) => { behind[target.closest("[data-k]").dataset.k] = target.value === "" ? null : +target.value; target.blur(); drawYard(); show(); };
+$("paints").onchange = ({ target }) => { const { k } = target.closest("[data-k]").dataset; toldBehind[k] = target.value !== ""; behind[k] = toldBehind[k] ? +target.value : null; target.blur(); drawYard(); show(); };
 $("size").oninput = ({ target }) => { yard.size = +target.value; drawYard(true); };
 $("need").oninput = ({ target }) => { yard.need = LEAST - target.value; };
 $("size").onchange = $("need").onchange = () => saveYard();
@@ -2095,13 +2130,12 @@ $("cruise").onchange = ({ target }) => { target.blur(); setStart(+target.value);
 $("autotoys").append(...[...$("toys").querySelectorAll("[data-toy]")].slice(0, 4).map(b => b.cloneNode(true)));
 $("autotoys").onclick = $("toys").onclick;
 function setMode(auto) {
-  if (auto !== automatic() && playing()) stop();
-  if (lapStage) lapTo(0, T("Lap timing cancelled."));
+  if (auto !== automatic() && (playing() || lapStage || tracing)) stop();
   document.body.classList.toggle("auto", auto);
   $("ownway").setAttribute("aria-pressed", !auto); $("autoway").setAttribute("aria-pressed", auto);
   keep("mode", auto ? "auto" : "manual");
   for (const id of ["running", "songs"]) { const box = $(id).closest("details"); (auto ? $("autosounds") : document.querySelector(".build > div:last-child")).append(box); }
-  if (!auto) { closeCamera(); bending = false; painting = placing = null; tracing = null; }
+  if (!auto) { closeCamera(); bending = false; painting = placing = null; }
   draw(); drawYard(); show();
 }
 $("ownway").onclick = () => setMode(false);
@@ -2133,13 +2167,14 @@ async function cameraList() {
   });
 }
 function closeCamera(why = "") {
+  if (cam && (tracing || all.trains.some(t => t?.auto)) && performance.now() - stoppedAt > 500) stop();  // a second Stop brakes hard
   cam?.stream.getTracks().forEach(t => t.stop());
   cam = null; eye.srcObject = null; camTrouble = why; painting = null; tracing = null; spotted = {};
   ticker?.terminate(); ticker = null;
   drawYard(); show();
 }
 async function openCamera() {
-  if (cam) return;
+  if (cam || $("camswitch").disabled) return;  // disabled: it is just opening
   $("camswitch").disabled = true;
   try {
     let list = await cameraList();
@@ -2183,8 +2218,10 @@ function changes(px, old) {
    Only averages of 144 small areas are kept, in memory, and they go when the camera is turned off. */
 let spotted = {};
 function watchSign(s, px, at) {
-  const key = [s.x, s.y, s.size, s.see, s.color, ratio()].join();
-  if (spotted[s.id]?.key !== key) spotted[s.id] = { key, on: false, sees: false, since: at, found: [] };
+  const key = [...[s.x, s.y, s.size].map(v => v.toFixed(4)), s.see, s.color, ratio()].join(), was = spotted[s.id], again = was && was.key !== key;
+  // It learns a changed place as empty, with the hand or brick in it. So a train that it holds does not drive on by itself.
+  if (again && was.on && s.see === "any" && s.does === "stop" && all.trains.some(t => t?.auto) && performance.now() - stoppedAt > 500) stop();
+  if (!was || again) spotted[s.id] = { key, on: !!was?.on && s.see === "color", sees: false, since: at, found: [] };
   const f = spotted[s.id];
   if (held?.sign === s || at - cam.first < 1200) { f.since = at; return; }  // a new camera first finds its brightness
   if (s.see === "any" && !f.empty) { f.empty = Float32Array.from(px); f.light = light; }
@@ -2197,7 +2234,8 @@ function watchSign(s, px, at) {
   if (s.see === "any" && !sees && !f.on) for (let i = 0; i < 576; i++) f.empty[i] += (px[i] / scale - f.empty[i]) * .001;  // daylight changes slowly
 }
 /* The signals that see something now, for train.py: the numbers of their points, 0 is everywhere. */
-const watchText = () => ["watch", ...["stop", "go"].flatMap(does => { const at = [...new Set(yard.signs.filter(s => s.does === does && spotted[s.id]?.on).map(s => s.where))]; return at.length ? [does, ...at] : []; })].join(" ");
+const page = Math.floor(Math.random() * 1e9);  // each open page tells what its own camera sees
+const watchText = () => ["watch", page, ...["stop", "go"].flatMap(does => { const at = [...new Set(yard.signs.filter(s => s.does === does && spotted[s.id]?.on).map(s => s.where))]; return at.length ? [does, ...at] : []; })].join(" ");
 function zoomOn(box, part, found, strong) {
   const zoom = box.querySelector("canvas")?.getContext("2d");
   if (!zoom) return;
@@ -2216,7 +2254,7 @@ function look(at) {
   // A real camera always has a little noise. Exactly the same picture for 2 seconds means the browser stopped it, so do not rely on it.
   if (same !== cam.was) { cam.was = same; cam.moved = at; }
   if (cam.frozen !== at - cam.moved > 2000) { cam.frozen = !cam.frozen; seeing = []; show(); }
-  if (cam.frozen) return;
+  if (cam.frozen) { if (tracing) traceEnd(); return; }
   signs.forEach((s, n) => {
     const i = points.length + n;
     watchSign(s, spots[i], at);
@@ -2273,7 +2311,7 @@ function findTrains() {
   const px = rough.getImageData(0, 0, 128, 72).data, seen = Array.from({ length: 120 }, (_, i) => { const p = onTrack(0, i / 120), k = (Math.min(71, Math.floor(p.y / PICTURE * ratio() * 72)) * 128 + Math.min(127, Math.floor(p.x / PICTURE * 128))) * 4; return trainOf(px[k], px[k + 1], px[k + 2]); });
   for (const k of [0, 1]) {
     const sums = seen.map((_, i) => [-2, -1, 0, 1, 2].filter(d => seen[(i + d + 120) % 120] === k).length), most = Math.max(...sums);
-    if (most < 3) continue;
+    if (most < 3 || toldBehind[k]) continue;
     const at = sums.indexOf(most) / 120, last = yard.points.findLastIndex(p => p.at <= at);
     behind[k] = yard.points.at(last).n;
   }
@@ -2282,20 +2320,21 @@ function findTrains() {
    For each small area it is known when the front of the train came, so a long train does not matter. */
 const WIDE = 128, HIGH = 72;
 $("trace").onclick = async () => {
-  if (tracing) { tracing = null; if (all.trains[cur]) stop(); return drawYard(); }
+  if (tracing) return stop();
   if (!cam) await openCamera();
   if (!cam) return;
   if (playing()) await stop();
   bend(false); chosen = null;
-  tracing = { since: performance.now(), frames: [], was: [], text: all.trains[cur] ? T`Train ${cur + 1} drives two or three laps to show the track. Yellow is what moves now.` : T("Let one train drive two or three laps to show the track. Yellow is what moves now.") };
-  if (all.trains[cur]) say(`${cur + 1} 40`);
+  tracing = { k: cur, drives: !!all.trains[cur], since: performance.now(), frames: [], was: [], text: all.trains[cur] ? T`Train ${cur + 1} drives two or three laps to show the track. Yellow is what moves now.` : T("Let one train drive two or three laps to show the track. Yellow is what moves now.") };
+  if (tracing.drives) say(`${cur + 1} 40 watched`);
   show();
 };
-function traceEnd(bends) {
+async function traceEnd(bends) {
+  const { k, drives } = tracing;
   tracing = null;
-  if (all.trains[cur]) stop();
+  if (drives) await stop();
   if (!bends) { sendError = T("The camera could not follow the train, so your track stays as it was. Check that the whole track is in the picture, or drag the track by hand."); drawYard(); return show(); }
-  redraw(loopNow(), bends);
+  redraw(yard.own ? k : 0, bends);
   yard.placed = true;
   saveYard();
 }
@@ -2425,11 +2464,12 @@ function show() {
   tellPilot();
 }
 /* The stopwatch measures your own presses. Lap and Stop each keep a time; the average can become a lap time or the length of a stop. */
-let watchFrom = null, watchPressed = 0, watchStill = 0, times = [], driven = new Set();  // driven: the speeds of the train since the last press
+let watchFrom = null, watchNext = 0, watchPressed = 0, watchStill = 0, times = [], driven = new Set();  // driven: the speeds of the train since the last press
 const mean = () => { const good = times.filter(t => t.good); return good.reduce((sum, t) => sum + t.seconds, 0) / good.length; };
 function watchTick() {
   write($("watchtime"), (watchFrom == null ? watchStill : Math.max(0, performance.now() - watchFrom) / 1000).toFixed(1).replace(".", comma));
-  if (watchFrom != null) requestAnimationFrame(watchTick);
+  cancelAnimationFrame(watchNext);
+  if (watchFrom != null) watchNext = requestAnimationFrame(watchTick);
 }
 function keepTime(at) {
   const seconds = (at - watchFrom) / 1000;
@@ -2441,7 +2481,7 @@ function keepTime(at) {
 }
 function watchPress(id, at) {
   if (id === "watchgo") {
-    if (watchFrom == null) { watchFrom = at; driven = new Set([Math.abs(now.speed ?? 0)]); requestAnimationFrame(watchTick); }
+    if (watchFrom == null) { watchFrom = at; driven = new Set([Math.abs(now.speed ?? 0)]); }
     else { keepTime(at); watchFrom = null; }
   } else if (id === "watchnote" && watchFrom != null) keepTime(at);
   else if (id === "watchzero") { watchFrom = null; watchStill = 0; times = []; }
@@ -2512,7 +2552,7 @@ $("setups").onclick = ({ target }) => {
   else if (drop && confirm(T`Delete the setup ${drop}? This cannot be undone.`)) setup("delete", drop);
 };
 $("before").onclick = () => setup("open", "-before");
-let soundsShown;
+let soundsShown, finished;
 async function refresh() {
   const asked = Date.now(), went = playing();
   let next = { running: false, trains: [null, null] };
@@ -2535,7 +2575,9 @@ async function refresh() {
   if (fresh) { draw(); drawYard(); }
   corrected();
   learn();
-  if (went && !playing()) { changedWhilePlaying = false; if (performance.now() - stoppedAt > 4000 && next.running && !next.problem) party(); }
+  finished ??= next.finished;
+  if (went && !playing()) { changedWhilePlaying = false; if (next.finished > finished && performance.now() - stoppedAt > 4000 && !next.problem) party(); }
+  if (!playing()) finished = next.finished;
   show();
   if (automatic()) drawPicture(); else { placeTrain(); rideLoop(); }
   setTimeout(refresh, 300);
