@@ -21,6 +21,7 @@ Everything in this project that somebody else made, and the tools it was made wi
 - cheer.wav: [Group of children cheer together](https://freesound.org/people/avajoliec/sounds/617526/), avajoliec, CC0, and [yay](https://freesound.org/people/Disarmenemyships/sounds/563845/), Disarmenemyships, CC0
 - chime.wav: made for this project
 - The Christmas songs are traditional tunes, played note by note by the page.
+- The demo video uses whistle.wav, bell.wav and running/rails 2.wav from the list above. Its music was made for this project, note by note in docs/demo/music.mjs.
 
 ## Pictures
 
@@ -43,7 +44,7 @@ Everything in this project that somebody else made, and the tools it was made wi
 
 - [Shields.io](https://shields.io/), for the small labels at the top of the description, Apache 2.0
 - [Claude Code](https://claude.com/claude-code), which wrote the code and drew the pictures
-- [FFmpeg](https://ffmpeg.org/), for cutting the sounds
+- [FFmpeg](https://ffmpeg.org/), for cutting the sounds and making the demo video
 - [Node.js](https://nodejs.org/) and [Google Chrome](https://www.google.com/chrome/), for testing the page
 - [Node.js](https://nodejs.org/), for testing the page without a browser, MIT
 - [GitHub Actions](https://github.com/features/actions) and [checkout](https://github.com/actions/checkout), MIT, for testing on a Mac and on Windows

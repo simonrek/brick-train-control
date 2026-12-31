@@ -10,6 +10,10 @@ Set your brick trains going, forget about them and watch, or step in by hand whe
 
 **[Set it up](#set-it-up-in-5-steps)** | **[Windows](#on-windows-test-version)** | **[Let an AI help you](#let-an-ai-help-you)** | **[It does not work](#if-something-does-not-work)** | **[What it can do](#what-it-can-do)** | **[Slovensko](README.sl.md)**
 
+[![Watch the video of Automatic, 34 seconds with sound](docs/demo/poster.jpg)](docs/demo/brick-train-control.mp4)
+
+*Click the picture to watch the video: 34 seconds, drawn, with sound.*
+
 ![Automatic: the track with its points, seen by the camera](docs/automatic.png)
 
 *Made with pretend trains and a drawn camera picture.*
