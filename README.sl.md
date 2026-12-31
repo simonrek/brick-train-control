@@ -10,9 +10,9 @@ Zaženi svoja vlaka iz kock, pozabi nanju in ju samo glej, ali pa posezi vmes z 
 
 **[Namestitev](#namestitev-v-5-korakih)** | **[Windows](#na-windows-poskusna-različica)** | **[Naj ti pomaga UI](#naj-ti-pomaga-umetna-inteligenca)** | **[Ne deluje](#če-kaj-ne-deluje)** | **[Kaj zna](#kaj-zna)** | **[English](README.md)**
 
-[![Oglej si video o samodejni vožnji, 34 sekund z zvokom](docs/demo/poster.jpg)](docs/demo/brick-train-control.mp4)
+![Vlak se ustavi na postaji, nato čaka, dokler je kocka na signalu za stop](docs/demo/preview.gif)
 
-*Klikni sliko in si oglej video: 34 sekund, narisan, z zvokom, v angleščini.*
+*Narisan prikaz. [Prenesi cel video](https://github.com/simonrek/brick-train-control/raw/main/docs/demo/brick-train-control.mp4): 34 sekund, z zvokom, v angleščini, 9 MB.*
 
 ![Samodejno: proga s točkami, kot jo vidi kamera](docs/automatic-sl.png)
 
