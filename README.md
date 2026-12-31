@@ -146,7 +146,7 @@ The last one starts the whole app with a pretend train. The page check needs [No
 
 **A new language:** copy the `sl` block in `page/words.js`, give it the code of your language and translate the right-hand side. A missing text stays English, and the browser console names it.
 
-Issues and pull requests are welcome. Good next steps: Linux, other hubs, more than two trains, and your own recorded announcements.
+Issues and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) for the commit rules. Good next steps: Linux, other hubs, more than two trains, and your own recorded announcements.
 
 ## Similar projects
 
